@@ -28,8 +28,8 @@ import java.io.File
 import java.util.Locale
 
 private const val TAG = "PriyaAdvancedAi"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
+private const val PRIMARY_TIMEOUT_MS = 14_000L
+private const val FALLBACK_TIMEOUT_MS = 26_000L
 
 class PriyaAdvancedAiService(private val context: Context) {
 

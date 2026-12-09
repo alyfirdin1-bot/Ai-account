@@ -137,6 +137,27 @@ object AppStateBus {
         }
     }
 
+    fun upsertStreamingPriyaMessage(entryId: String, fullText: String) {
+        if (fullText.isBlank()) return
+        _conversations.update { current ->
+            val index = current.indexOfLast { it.id == entryId }
+            if (index >= 0) {
+                current.toMutableList().apply {
+                    this[index] = this[index].copy(
+                        text = fullText.trimStart(),
+                        timestampMillis = System.currentTimeMillis()
+                    )
+                }
+            } else {
+                (current + ConversationEntry(
+                    id = entryId,
+                    role = MessageRole.PRIYA,
+                    text = fullText.trimStart()
+                )).takeLast(60)
+            }
+        }
+    }
+
     fun clearConversations() {
         _conversations.value = emptyList()
     }

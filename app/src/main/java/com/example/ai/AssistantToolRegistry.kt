@@ -60,267 +60,237 @@ class AssistantToolRegistry(
     val declarations: List<FunctionDeclaration> = listOf(
         FunctionDeclaration(
             name = "open_app",
-            description = "Opens or enters any installed Android application by its Bengali or English name (e.g., YouTube, WhatsApp, Camera, Messenger, Settings).",
-            parameters = mapOf(
-                "app_name" to Schema.string(description = "Name of the app to open, in Bengali or English.")
-            )
+            description = "Opens an installed app by Bengali or English name.",
+            parameters = mapOf("app_name" to Schema.string("App name."))
         ),
         FunctionDeclaration(
             name = "close_or_exit_app",
-            description = "Exits the currently open app, goes back, opens recent apps switcher, or closes the foreground app from Recents.",
-            parameters = mapOf(
-                "mode" to Schema.string(
-                    description = "One of: 'exit_home', 'close_recents', 'go_back', 'open_recents'."
-                )
-            )
+            description = "Exits app, goes back, or opens/closes Recents.",
+            parameters = mapOf("mode" to Schema.string("'exit_home'|'close_recents'|'go_back'|'open_recents'"))
         ),
         FunctionDeclaration(
             name = "search_anywhere",
-            description = "Searches for any query inside YouTube, Google/Chrome, Play Store, Google Maps, Music, any named app, or inside the currently open app's search box.",
+            description = "Searches inside YouTube, Google, Play Store, Maps, Music, or current screen.",
             parameters = mapOf(
-                "query" to Schema.string(description = "What to search for."),
-                "target_app" to Schema.string(
-                    description = "Where to search: 'youtube', 'google', 'play_store', 'maps', 'music', 'current_screen', or an app name."
-                )
+                "query" to Schema.string("Search query."),
+                "target_app" to Schema.string("'youtube'|'google'|'play_store'|'maps'|'music'|'current_screen'|app name")
             ),
             optionalParameters = listOf("target_app")
         ),
         FunctionDeclaration(
             name = "type_text_on_screen",
-            description = "Types text into an input/search box on the currently visible screen and optionally submits/searches.",
+            description = "Types text into a visible input box and optionally submits.",
             parameters = mapOf(
-                "text" to Schema.string(description = "The text to type."),
-                "field_hint" to Schema.string(description = "Optional hint or label of the target input box."),
-                "submit" to Schema.boolean(description = "True to press Enter/Search after typing.")
+                "text" to Schema.string("Text to type."),
+                "field_hint" to Schema.string("Optional input hint."),
+                "submit" to Schema.boolean("Press Enter/Search after typing.")
             ),
             optionalParameters = listOf("field_hint", "submit")
         ),
         FunctionDeclaration(
             name = "inspect_interactive_ui",
-            description = "Autonomous UI Agent inspector: waits briefly and lists all visible clickable buttons, input boxes, and their screen percentage coordinates @(x%,y%) so you can decide what to tap or type next.",
-            parameters = mapOf(
-                "wait_ms" to Schema.integer(description = "Optional delay in ms before reading screen (default 500ms after opening an app).")
-            ),
+            description = "Lists visible clickable buttons, inputs, and @(x%,y%) coordinates.",
+            parameters = mapOf("wait_ms" to Schema.integer("Delay ms before reading (default 250).")),
             optionalParameters = listOf("wait_ms")
         ),
         FunctionDeclaration(
             name = "tap_screen_coordinates",
-            description = "Autonomous UI Agent tapper: taps any exact screen location by percentage coordinates (x_percent 1-99, y_percent 1-99) obtained from inspect_interactive_ui.",
+            description = "Taps screen at percentage coordinates (x_percent 1-99, y_percent 1-99).",
             parameters = mapOf(
-                "x_percent" to Schema.integer(description = "Horizontal screen percentage 1-99."),
-                "y_percent" to Schema.integer(description = "Vertical screen percentage 1-99.")
+                "x_percent" to Schema.integer("X 1-99."),
+                "y_percent" to Schema.integer("Y 1-99.")
             )
         ),
         FunctionDeclaration(
             name = "read_screen_content",
-            description = "Reads the visible text, buttons, and currently open app name from the device screen.",
-            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            description = "Reads visible screen text and app name.",
+            parameters = mapOf("context" to Schema.string("Optional.")),
             optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "translate_screen_to_bengali",
-            description = "Reads text currently visible on the device screen so it can be translated into natural Bengali.",
-            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            description = "Reads current screen text to translate into Bengali.",
+            parameters = mapOf("context" to Schema.string("Optional.")),
             optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "send_message",
-            description = "Types and automatically sends a message in WhatsApp, Messenger, Telegram, or the currently open chat screen.",
+            description = "Sends a message in WhatsApp, Messenger, Telegram, or current chat.",
             parameters = mapOf(
-                "message" to Schema.string(description = "The message body to type and send."),
-                "recipient" to Schema.string(description = "Recipient contact name or phone number, or 'current' if already inside chat."),
-                "app" to Schema.string(description = "Target messaging app, e.g. whatsapp, messenger, telegram.")
+                "message" to Schema.string("Message text."),
+                "recipient" to Schema.string("Contact name, number, or 'current'."),
+                "app" to Schema.string("whatsapp|messenger|telegram")
             ),
             optionalParameters = listOf("recipient", "app")
         ),
         FunctionDeclaration(
             name = "make_call",
-            description = "Places a phone call to a contact name or phone number.",
-            parameters = mapOf(
-                "contact_or_number" to Schema.string(description = "Contact name or phone number to call.")
-            )
+            description = "Calls a contact name or phone number.",
+            parameters = mapOf("contact_or_number" to Schema.string("Name or number."))
         ),
         FunctionDeclaration(
             name = "answer_incoming_call",
-            description = "Answers a currently ringing incoming phone call hands-free by voice.",
-            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            description = "Answers a ringing incoming call.",
+            parameters = mapOf("context" to Schema.string("Optional.")),
             optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "reject_or_end_call",
-            description = "Rejects a ringing call or ends an ongoing phone call hands-free by voice.",
-            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            description = "Rejects or ends a phone call.",
+            parameters = mapOf("context" to Schema.string("Optional.")),
             optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "toggle_flashlight",
-            description = "Turns the device camera flashlight torch ON or OFF.",
-            parameters = mapOf(
-                "turn_on" to Schema.boolean(description = "True to turn flashlight on, false to turn off.")
-            )
+            description = "Turns flashlight ON or OFF.",
+            parameters = mapOf("turn_on" to Schema.boolean("True=ON, false=OFF."))
         ),
         FunctionDeclaration(
             name = "control_connectivity",
-            description = "Controls Wi-Fi or Bluetooth settings.",
+            description = "Toggles Wi-Fi or Bluetooth.",
             parameters = mapOf(
-                "target" to Schema.string(description = "Either 'wifi' or 'bluetooth'."),
-                "turn_on" to Schema.boolean(description = "True to turn on, false to turn off.")
+                "target" to Schema.string("'wifi'|'bluetooth'"),
+                "turn_on" to Schema.boolean("True=ON, false=OFF.")
             )
         ),
         FunctionDeclaration(
             name = "control_media_or_volume",
-            description = "Adjusts media volume or controls music/video playback.",
-            parameters = mapOf(
-                "action" to Schema.string(
-                    description = "One of: volume_up, volume_down, mute, unmute, play_pause, next, previous"
-                )
-            )
+            description = "Controls volume or media playback.",
+            parameters = mapOf("action" to Schema.string("volume_up|volume_down|mute|unmute|play_pause|next|previous"))
         ),
         FunctionDeclaration(
             name = "set_alarm_or_timer",
-            description = "Sets an alarm for a specific time or starts a countdown timer.",
+            description = "Sets an alarm or countdown timer.",
             parameters = mapOf(
-                "type" to Schema.string(description = "Either 'alarm' or 'timer'."),
-                "hour" to Schema.integer(description = "Hour (0-23) for alarm."),
-                "minute" to Schema.integer(description = "Minute (0-59) for alarm."),
-                "seconds" to Schema.integer(description = "Duration in seconds for timer."),
-                "label" to Schema.string(description = "Optional label/title.")
+                "type" to Schema.string("'alarm'|'timer'"),
+                "hour" to Schema.integer("0-23"),
+                "minute" to Schema.integer("0-59"),
+                "seconds" to Schema.integer("Timer seconds."),
+                "label" to Schema.string("Title.")
             ),
             optionalParameters = listOf("hour", "minute", "seconds", "label")
         ),
         FunctionDeclaration(
             name = "run_routine_macro",
-            description = "Runs a multi-step routine macro mode: 'office', 'night', 'driving', or 'meeting'.",
-            parameters = mapOf(
-                "macro" to Schema.string(description = "Routine mode key: 'office', 'night', 'driving', or 'meeting'.")
-            )
+            description = "Runs routine macro: office, night, driving, or meeting.",
+            parameters = mapOf("macro" to Schema.string("office|night|driving|meeting"))
         ),
         FunctionDeclaration(
             name = "save_memory",
-            description = "Remembers an important personal fact or preference about the user long-term.",
-            parameters = mapOf(
-                "fact" to Schema.string(description = "The personal preference or fact to remember.")
-            )
+            description = "Saves a long-term fact about the user.",
+            parameters = mapOf("fact" to Schema.string("Fact to save."))
         ),
         FunctionDeclaration(
             name = "recall_memories",
-            description = "Lists all facts and preferences currently saved in Priya's Smart Memory.",
-            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            description = "Lists saved memories.",
+            parameters = mapOf("context" to Schema.string("Optional.")),
             optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "delete_memory",
-            description = "Deletes a saved memory matching the provided text query.",
-            parameters = mapOf(
-                "query" to Schema.string(description = "Keyword or phrase of the memory to forget.")
-            )
+            description = "Deletes a saved memory matching query.",
+            parameters = mapOf("query" to Schema.string("Keyword."))
         ),
         FunctionDeclaration(
             name = "save_voice_note",
-            description = "Saves a voice note, shopping list, or quick memo dictated by the user.",
+            description = "Saves a note or list.",
             parameters = mapOf(
-                "title" to Schema.string(description = "Short title of the note."),
-                "content" to Schema.string(description = "Full content of the note.")
+                "title" to Schema.string("Title."),
+                "content" to Schema.string("Note body.")
             )
         ),
         FunctionDeclaration(
             name = "list_voice_notes",
-            description = "Reads back the user's saved voice notes.",
-            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            description = "Lists saved notes.",
+            parameters = mapOf("context" to Schema.string("Optional.")),
             optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "create_reminder",
-            description = "Creates a timed reminder notification after a specified number of minutes.",
+            description = "Sets a reminder after N minutes.",
             parameters = mapOf(
-                "title" to Schema.string(description = "What to remind the user about."),
-                "minutes_from_now" to Schema.integer(description = "Delay in minutes from now.")
+                "title" to Schema.string("Reminder title."),
+                "minutes_from_now" to Schema.integer("Delay minutes.")
             )
         ),
         FunctionDeclaration(
             name = "list_reminders",
-            description = "Lists upcoming and saved reminders.",
-            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            description = "Lists upcoming reminders.",
+            parameters = mapOf("context" to Schema.string("Optional.")),
             optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "accessibility_action",
-            description = "Performs screen automation: scroll_down, scroll_up, swipe_left, swipe_right, click_text, go_back, go_home, notifications, quick_settings, recents, screenshot, lock_screen.",
+            description = "Runs UI/navigation action on screen.",
             parameters = mapOf(
-                "action" to Schema.string(description = "Action name."),
-                "target_text" to Schema.string(description = "Visible text or button label to click when action is click_text.")
+                "action" to Schema.string("scroll_down|scroll_up|swipe_left|swipe_right|click_text|go_back|go_home|notifications|quick_settings|recents|screenshot|lock_screen"),
+                "target_text" to Schema.string("Button label for click_text.")
             ),
             optionalParameters = listOf("target_text")
         ),
         FunctionDeclaration(
             name = "lock_app",
-            description = "Locks or unlocks an Android app with Smart App Lock.",
+            description = "Locks or unlocks an app.",
             parameters = mapOf(
-                "app_name" to Schema.string(description = "App name to lock or unlock."),
-                "should_lock" to Schema.boolean(description = "True to lock, false to unlock.")
+                "app_name" to Schema.string("App name."),
+                "should_lock" to Schema.boolean("True=lock, false=unlock.")
             )
         ),
         FunctionDeclaration(
             name = "read_recent_messages",
-            description = "Reads the latest incoming WhatsApp and Messenger notifications captured on the phone.",
-            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            description = "Reads recent WhatsApp and Messenger messages.",
+            parameters = mapOf("context" to Schema.string("Optional.")),
             optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "get_finance_summary",
-            description = "Summarizes user's today and total income/expense (including auto-tracked bKash, Nagad, Rocket, Bank notifications).",
-            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            description = "Gets income/expense summary (bKash/Nagad/Bank/Manual).",
+            parameters = mapOf("context" to Schema.string("Optional.")),
             optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "add_finance_entry",
-            description = "Adds a manual income or expense transaction in BDT.",
+            description = "Adds income or expense in BDT.",
             parameters = mapOf(
-                "type" to Schema.string(description = "Either 'income' or 'expense'."),
-                "amount_bdt" to Schema.double(description = "Amount in BDT Taka."),
-                "title" to Schema.string(description = "Short title/reason (e.g. 'বাজার', 'বেতন')."),
-                "provider" to Schema.string(description = "Optional provider: 'Cash', 'bKash', 'Nagad', 'Bank'.")
+                "type" to Schema.string("'income'|'expense'"),
+                "amount_bdt" to Schema.double("Amount in BDT."),
+                "title" to Schema.string("Reason."),
+                "provider" to Schema.string("Cash|bKash|Nagad|Bank")
             ),
             optionalParameters = listOf("provider")
         ),
         FunctionDeclaration(
             name = "control_anti_theft",
-            description = "Arms, disarms, or silences Anti-Theft Pocket Guard, Charger Unplug Alarm, or Motion Pickup Guard.",
-            parameters = mapOf(
-                "mode" to Schema.string(description = "One of: 'pocket_on', 'pocket_off', 'charger_on', 'charger_off', 'motion_on', 'motion_off', 'stop_all'."),
-            )
+            description = "Controls Pocket/Charger/Motion anti-theft alarms.",
+            parameters = mapOf("mode" to Schema.string("pocket_on|pocket_off|charger_on|charger_off|motion_on|motion_off|stop_all"))
         ),
         FunctionDeclaration(
             name = "trigger_sos_emergency",
-            description = "Triggers Voice SOS Emergency Guardian: sends live GPS location message, turns on torch/siren, and calls emergency contact.",
-            parameters = mapOf(
-                "reason" to Schema.string(description = "Reason or emergency context.")
-            ),
+            description = "Triggers emergency SOS alerts, GPS SMS, siren, and call.",
+            parameters = mapOf("reason" to Schema.string("Context.")),
             optionalParameters = listOf("reason")
         ),
         FunctionDeclaration(
             name = "manage_focus_or_wellbeing",
-            description = "Starts a Focus Pomodoro session for N minutes, stops focus mode, or returns today's app screen-time summary.",
+            description = "Starts/stops Focus Mode or checks today's app screen time.",
             parameters = mapOf(
-                "action" to Schema.string(description = "One of: 'start_focus', 'stop_focus', 'check_usage'."),
-                "minutes" to Schema.integer(description = "Duration in minutes for start_focus (default 25).")
+                "action" to Schema.string("start_focus|stop_focus|check_usage"),
+                "minutes" to Schema.integer("Focus minutes (default 25).")
             ),
             optionalParameters = listOf("minutes")
         ),
         FunctionDeclaration(
             name = "translate_interpreter",
-            description = "Translates text into a target language ('bn', 'en', 'ar', 'hi', 'ms') and speaks it aloud.",
+            description = "Translates text and speaks aloud.",
             parameters = mapOf(
-                "text" to Schema.string(description = "Phrase or sentence to translate."),
-                "target_lang" to Schema.string(description = "Target language code: 'bn', 'en', 'ar', 'hi', or 'ms'.")
+                "text" to Schema.string("Text to translate."),
+                "target_lang" to Schema.string("bn|en|ar|hi|ms")
             )
         ),
         FunctionDeclaration(
             name = "generate_ai_image",
-            description = "Generates an AI image using Gemini Nano Banana 2.1 from the user's description and saves/shows it in Smart Hub.",
-            parameters = mapOf(
-                "prompt" to Schema.string(description = "Detailed English/Bengali visual description of the image to generate.")
-            )
+            description = "Generates an AI image from a prompt.",
+            parameters = mapOf("prompt" to Schema.string("Image prompt."))
         )
     )
 
@@ -379,7 +349,7 @@ class AssistantToolRegistry(
                 }
 
                 "inspect_interactive_ui" -> {
-                    val waitMs = (call.argInt("wait_ms") ?: 500).coerceIn(0, 3000)
+                    val waitMs = (call.argInt("wait_ms") ?: 250).coerceIn(0, 2000)
                     if (waitMs > 0) delay(waitMs.toLong())
                     val service = PriyaAccessibilityService.instance
                     if (service == null) {

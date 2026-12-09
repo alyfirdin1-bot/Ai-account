@@ -240,16 +240,20 @@ class VoiceBiometricEngine(private val context: Context) {
     }
 
     /**
-     * Stateful low-latency sliding verifier for 100ms real-time PCM16 chunks.
-     * Combines current chunk energy/noise check with a ~400ms rolling voiced spectral buffer
-     * so speaker voiceprint accuracy remains high even on the very first word.
+     * Stateful ultra-low-latency sliding verifier for 50ms-100ms real-time PCM16 chunks.
+     * Preserves Bengali unvoiced consonants inside active speech envelopes while blocking
+     * stationary background noise and mismatched speakers in real time.
      */
     inner class RollingVerifier {
         private val rollingFloats = FloatArray(SAMPLE_RATE / 2) // 500ms sliding window
         private var filled = 0
+        private var lastVoicedSpeechMs = 0L
+        private var lastOwnerMatchedMs = 0L
 
         fun reset() {
             filled = 0
+            lastVoicedSpeechMs = 0L
+            lastOwnerMatchedMs = 0L
             rollingFloats.fill(0f)
         }
 
@@ -277,10 +281,11 @@ class VoiceBiometricEngine(private val context: Context) {
                 sumSq += d * d
             }
             val rms = sqrt(sumSq / sampleCount).toFloat()
+            val now = System.currentTimeMillis()
 
-            // Quick silence/low-noise gate before FFT
-            val minRms = (if (strictNoiseFilter) 330f else 230f) * (if (isPlaybackActive) 1.35f else 1f)
-            if (rms < minRms) {
+            // Quick silence/low-noise gate before FFT (keep slightly gentler threshold for fast onset)
+            val minRms = (if (strictNoiseFilter) 265f else 190f) * (if (isPlaybackActive) 1.30f else 1f)
+            if (rms < minRms * 0.65f) {
                 return VoiceGateDecision(
                     isHumanSpeech = false,
                     isOwnerMatched = false,
@@ -295,9 +300,36 @@ class VoiceBiometricEngine(private val context: Context) {
             // Append normalized floats into sliding 500ms buffer
             appendToRolling(chunkShorts)
 
-            // Instant check on the current chunk for noise/harmonicity
+            // Fast check on current chunk
             val chunkAnalysis = analyzeShorts(chunkShorts, strictNoiseFilter = strictNoiseFilter)
+            val inSpeechContinuation = (now - lastVoicedSpeechMs) <= 240L
+            val inOwnerLatch = (now - lastOwnerMatchedMs) <= 360L
+
             if (chunkAnalysis.voicedFrameCount == 0) {
+                // Inside active speech, allow unvoiced consonants/fricatives with sufficient energy
+                if (inSpeechContinuation && rms >= minRms * 0.72f) {
+                    val ownerAllowed = (profile == null || profile.featureVector.size < VECTOR_DIM) || inOwnerLatch
+                    return VoiceGateDecision(
+                        isHumanSpeech = true,
+                        isOwnerMatched = ownerAllowed,
+                        isNoiseBlocked = false,
+                        similarityPercent = if (ownerAllowed) 100 else 0,
+                        pitchHz = 0f,
+                        rmsLevel = rms,
+                        statusBn = if (ownerAllowed) "কথা শোনা যাচ্ছে" else "অন্য কণ্ঠ ব্লক করা হয়েছে"
+                    )
+                }
+                if (rms < minRms) {
+                    return VoiceGateDecision(
+                        isHumanSpeech = false,
+                        isOwnerMatched = false,
+                        isNoiseBlocked = false,
+                        similarityPercent = 0,
+                        pitchHz = 0f,
+                        rmsLevel = rms,
+                        statusBn = "অপেক্ষমান..."
+                    )
+                }
                 return VoiceGateDecision(
                     isHumanSpeech = false,
                     isOwnerMatched = false,
@@ -309,8 +341,11 @@ class VoiceBiometricEngine(private val context: Context) {
                 )
             }
 
-            // If no voiceprint profile is enrolled yet, allow verified human speech only (anti-noise mode)
+            lastVoicedSpeechMs = now
+
+            // Fast path: if no voiceprint profile lock is active, skip the heavy 500ms sliding FFT!
             if (profile == null || profile.featureVector.size < VECTOR_DIM) {
+                lastOwnerMatchedMs = now
                 return VoiceGateDecision(
                     isHumanSpeech = true,
                     isOwnerMatched = true,
@@ -322,7 +357,7 @@ class VoiceBiometricEngine(private val context: Context) {
                 )
             }
 
-            // Use the richer rolling buffer when available for stable speaker timbre
+            // Use rolling buffer for stable speaker timbre matching
             val windowAnalysis = if (filled >= SAMPLE_RATE / 4) {
                 val windowShorts = ShortArray(filled) { idx ->
                     (rollingFloats[idx] * 32767f).toInt().coerceIn(-32768, 32767).toShort()
@@ -349,6 +384,12 @@ class VoiceBiometricEngine(private val context: Context) {
             val score = computeMatchPercent(vec, pitch, profile)
             val effectiveThreshold = if (isPlaybackActive) min(94, thresholdPercent + 6) else thresholdPercent
             val matched = score >= effectiveThreshold
+            if (matched) {
+                lastOwnerMatchedMs = now
+            } else if (score < effectiveThreshold - 5) {
+                // Distinct other speaker detected -> drop owner latch immediately
+                lastOwnerMatchedMs = 0L
+            }
 
             return VoiceGateDecision(
                 isHumanSpeech = true,
@@ -400,9 +441,9 @@ class VoiceBiometricEngine(private val context: Context) {
         }
 
         val norm = FloatArray(shorts.size) { shorts[it] / 32768f }
-        val minFrameRms = if (strictNoiseFilter) 0.011f else 0.0075f
-        val maxFlatness = if (strictNoiseFilter) 0.27f else 0.36f
-        val minHarmonicity = if (strictNoiseFilter) 0.37f else 0.30f
+        val minFrameRms = if (strictNoiseFilter) 0.0085f else 0.0065f
+        val maxFlatness = if (strictNoiseFilter) 0.35f else 0.42f
+        val minHarmonicity = if (strictNoiseFilter) 0.29f else 0.24f
 
         val vecAccum = FloatArray(VECTOR_DIM)
         val pitches = mutableListOf<Float>()

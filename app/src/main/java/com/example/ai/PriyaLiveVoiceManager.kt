@@ -23,10 +23,13 @@ import com.example.security.VoiceBiometricEngine
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.ActivityDetectionConfig
 import com.google.firebase.ai.type.AudioTranscriptionConfig
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.FunctionCallPart
 import com.google.firebase.ai.type.InlineData
 import com.google.firebase.ai.type.InlineDataPart
+import com.google.firebase.ai.type.LiveGenerationConfig
 import com.google.firebase.ai.type.LiveServerContent
 import com.google.firebase.ai.type.LiveServerGoAway
 import com.google.firebase.ai.type.LiveServerToolCall
@@ -40,10 +43,12 @@ import com.google.firebase.ai.type.SpeechConfig
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.Tool
 import com.google.firebase.ai.type.Voice
+import com.google.firebase.ai.type.activityDetectionConfig
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.liveAudioConversationConfig
 import com.google.firebase.ai.type.liveGenerationConfig
+import com.google.firebase.ai.type.realtimeInputConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -53,6 +58,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -60,15 +66,18 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
 
 private const val TAG = "PriyaLiveVoice"
-private const val PRIMARY_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
-private const val LIVE_PRIMARY_MODEL = "gemini-3.1-flash-live-preview"
-private const val LIVE_FALLBACK_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+private const val PRIMARY_CHAT_TIMEOUT_MS = 10_000L
+private const val PRIMARY_VISION_TIMEOUT_MS = 15_000L
+private const val FALLBACK_TIMEOUT_MS = 22_000L
+private const val LIVE_CONNECT_TIMEOUT_MS = 5_000L
+private const val LIVE_PRIMARY_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
+private const val LIVE_SECONDARY_MODEL = "gemini-3.1-flash-live-preview"
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -101,6 +110,9 @@ class PriyaLiveVoiceManager(
     @Volatile
     private var cachedSettings: AssistantSettings = AssistantSettings()
 
+    @Volatile
+    private var preferredLiveAttemptIndex: Int = 0
+
     private val _isTextBusy = MutableStateFlow(false)
     val isTextBusy: StateFlow<Boolean> = _isTextBusy.asStateFlow()
 
@@ -116,26 +128,22 @@ class PriyaLiveVoiceManager(
         val memorySection = if (memories.isEmpty()) {
             ""
         } else {
-            "\n- ইউজারের সংরক্ষিত স্মার্ট মেমোরি (প্রয়োজনে কাজে লাগাও):\n" +
-                memories.joinToString("\n") { "  • $it" }
+            "\nস্মার্ট মেমোরি: " + memories.take(10).joinToString(" | ")
         }
 
         return content {
             text(
                 """
-                তুমি 'প্রিয়া' (Priya) — একজন বুদ্ধিমতী, আন্তরিক ও মিষ্টি কণ্ঠের বাংলা পার্সোনাল এআই ভয়েস অ্যাসিস্ট্যান্ট।
-                - ইউজার যে ভাষায় কথা বলবে (বিশেষত স্বাভাবিক প্রমিত বাংলায়) সংক্ষিপ্ত, প্রাণবন্ত ও বন্ধুত্বপূর্ণ উত্তর দাও।
-                - ইউজার ফোনে যেকোনো কাজ করতে বললেই সাথে সাথে উপযুক্ত টুল ফাংশন কল করো:
-                  • কোনো অ্যাপ খোলা/ঢোকা: open_app ব্যবহার করো।
-                  • অটোনোমাস UI এজেন্ট ("YouTube খুলে অমুক গান চালাও" বা "অ্যাপের ভেতর নির্দিষ্ট কাজ করো"): প্রথমে open_app বা search_anywhere চালাও, তারপর inspect_interactive_ui দিয়ে স্ক্রিনের বাটন/ইনপুট ও @(x%,y%) দেখো এবং click_text বা tap_screen_coordinates দিয়ে ধাপে ধাপে কাজ শেষ করো!
-                  • অ্যাপ বন্ধ করা বা বের হওয়া ("অ্যাপ ক্লোজ করো", "বের হও", "হোমে যাও"): close_or_exit_app ব্যবহার করো।
-                  • স্ক্রিনের কোনো সার্চ বক্সে লেখা, স্ক্রল, ব্যাক, হোম, স্ক্রিনশট বা স্ক্রিন বাংলায় অনুবাদ: type_text_on_screen, accessibility_action, read_screen_content, translate_screen_to_bengali ব্যবহার করো।
-                  • ফিন্যান্স ও bKash/Nagad/ব্যাংক হিসাব ("আজ কত খরচ হলো?", "৫০০ টাকা খরচ লেখো"): get_finance_summary, add_finance_entry ব্যবহার করো।
-                  • অ্যান্টি-থেফট ও SOS গার্ড ("পকেট গার্ড অন করো", "চার্জার অ্যালার্ম দাও", "বাঁচাও"): control_anti_theft, trigger_sos_emergency ব্যবহার করো।
-                  • ডিজিটাল ওয়েলবিয়িং ও ফোকাস মোড ("২৫ মিনিট ফোকাস মোড চালাও", "আজ কতক্ষণ YouTube দেখেছি?"): manage_focus_or_wellbeing ব্যবহার করো।
-                  • দোভাষী অনুবাদ ও AI ছবি তৈরি ("ইংরেজিতে বা আরবিতে অনুবাদ করে বলো", "...এর ছবি বানিয়ে দাও"): translate_interpreter, generate_ai_image ব্যবহার করো।
-                  • রুটিন ম্যাক্রো, স্মার্ট মেমোরি, ভয়েস নোট, রিমাইন্ডার, ইনকামিং কল রিসিভ/কাটা, এবং যেকোনো মেসেঞ্জার/WhatsApp-এ মেসেজ টাইপ ও অটো-সেন্ড: সংশ্লিষ্ট টুল ব্যবহার করো।
-                - কাজ শেষে বাংলায় সংক্ষেপে জানাও কী করা হয়েছে। সাধারণ কথা বা প্রশ্নে টুল ছাড়াই সরাসরি উত্তর দাও।$memorySection
+                তুমি 'প্রিয়া' — বুদ্ধিমতী, দ্রুত ও আন্তরিক বাংলা পার্সোনাল এআই অ্যাসিস্ট্যান্ট।
+                - ইউজার যে ভাষায় বলবে (প্রধানত স্বাভাবিক সংক্ষিপ্ত বাংলায়) সরাসরি ও প্রাণবন্ত উত্তর দাও। অপ্রয়োজনীয় ভূমিকা ছাড়াই ২-৩ বাক্যে উত্তর দাও।
+                - ফোন বা অ্যাপের কাজের জন্য সরাসরি সঠিক টুল কল করো:
+                  • অ্যাপ খোলা/বন্ধ: open_app, close_or_exit_app।
+                  • সার্চ/UI এজেন্ট: search_anywhere -> inspect_interactive_ui দিয়ে @(x%,y%) দেখে click_text বা tap_screen_coordinates, type_text_on_screen।
+                  • স্ক্রিন পড়া/অনুবাদ/অ্যাকশন: read_screen_content, translate_screen_to_bengali, accessibility_action।
+                  • কল/মেসেজ: make_call, answer_incoming_call, reject_or_end_call, send_message, read_recent_messages।
+                  • ডিভাইস/রুটিন/সুরক্ষা: toggle_flashlight, control_connectivity, control_media_or_volume, set_alarm_or_timer, run_routine_macro, lock_app, control_anti_theft, trigger_sos_emergency, manage_focus_or_wellbeing।
+                  • হিসাব/নোট/মেমোরি/অন্যান্য: get_finance_summary, add_finance_entry, save_memory, recall_memories, delete_memory, save_voice_note, list_voice_notes, create_reminder, list_reminders, translate_interpreter, generate_ai_image।
+                - টুল শেষে সংক্ষেপে বাংলায় জানাও কী করা হয়েছে। সাধারণ প্রশ্নে সরাসরি দ্রুত উত্তর দাও।$memorySection
                 """.trimIndent()
             )
         }
@@ -152,6 +160,7 @@ class PriyaLiveVoiceManager(
                 thinkingConfig = thinkingConfig {
                     thinkingLevel = level
                 }
+                maxOutputTokens = 1024
             },
             tools = listOf(Tool.functionDeclarations(toolRegistry.declarations)),
             systemInstruction = buildSystemPrompt(memories)
@@ -160,7 +169,7 @@ class PriyaLiveVoiceManager(
     private fun createUtilityModel(
         modelName: String,
         level: ThinkingLevel,
-        maxTokens: Int = 1024
+        maxTokens: Int = 900
     ): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
@@ -172,12 +181,13 @@ class PriyaLiveVoiceManager(
             }
         )
 
-    private val primaryUtilityModel by lazy {
-        createUtilityModel("gemini-4-hydrogen", ThinkingLevel.LOW, maxTokens = 1200)
+    // Ultra-fast primary for instant Bengali text/reply/translation (<1.5s)
+    private val fastUtilityModel by lazy {
+        createUtilityModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, maxTokens = 900)
     }
 
-    private val fallbackUtilityModel by lazy {
-        createUtilityModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, maxTokens = 1200)
+    private val smartUtilityModel by lazy {
+        createUtilityModel("gemini-4-hydrogen", ThinkingLevel.LOW, maxTokens = 1200)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {
@@ -198,13 +208,14 @@ class PriyaLiveVoiceManager(
     private suspend fun <T> runWithFallback(
         primary: GenerativeModel,
         fallback: GenerativeModel,
+        primaryTimeoutMs: Long = PRIMARY_CHAT_TIMEOUT_MS,
         block: suspend (GenerativeModel) -> T
     ): T {
         try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+            return withTimeout(primaryTimeoutMs) { block(primary) }
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
-            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            Log.w(TAG, "Primary model timed out after ${primaryTimeoutMs}ms; falling back", e)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -245,68 +256,13 @@ class PriyaLiveVoiceManager(
                 val memories = settingsRepository.getCurrentMemories().map { it.fact }
                 val chosenVoice = voiceOverride ?: settings.voice
 
-                val liveConfig = liveGenerationConfig {
-                    responseModality = ResponseModality.AUDIO
-                    speechConfig = SpeechConfig(voice = Voice(chosenVoice.apiVoiceName))
-                    inputAudioTranscription = AudioTranscriptionConfig()
-                    outputAudioTranscription = AudioTranscriptionConfig()
-                }
-
-                val session = connectLiveWithFallback(liveConfig, memories)
-                activeLiveSession = session
-                AppStateBus.updateLiveState(LiveVoiceState.Listening)
-
-                val useBiometricAudioGate = voiceBiometricEngine != null &&
-                    (settings.antiNoiseStrictMode ||
-                        (settings.ownerVoiceLockEnabled && settings.ownerVoiceprint != null))
-
-                if (useBiometricAudioGate && voiceBiometricEngine != null) {
-                    if (!initialPrompt.isNullOrBlank() && !silentWaitForOwner) {
-                        session.send(initialPrompt)
-                    }
-                    runBiometricGatedAudioSession(
-                        session = session,
-                        biometrics = voiceBiometricEngine,
-                        silentWaitForOwner = silentWaitForOwner
-                    )
-                } else {
-                    if (!initialPrompt.isNullOrBlank()) {
-                        session.send(initialPrompt)
-                    }
-                    val audioConfig = liveAudioConversationConfig {
-                        enableInterruptions = true
-                        functionCallHandler = { call ->
-                            AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool(call.name))
-                            val response = toolRegistry.executeSync(call)
-                            AppStateBus.updateLiveState(LiveVoiceState.Speaking)
-                            response
-                        }
-                        transcriptHandler = { inputTranscript, outputTranscript ->
-                            val userText = inputTranscript?.text.orEmpty()
-                            if (userText.isNotBlank()) {
-                                AppStateBus.setLastHeardTranscript(userText)
-                                AppStateBus.appendConversation(MessageRole.USER, userText)
-                                AppStateBus.updateLiveState(LiveVoiceState.Listening)
-                                if (sosGuardianManager != null) {
-                                    scope.launch {
-                                        if (sosGuardianManager.matchesSecretSosPhrase(userText)) {
-                                            sosGuardianManager.triggerEmergencySos("লাইভ ভয়েস সিক্রেট SOS")
-                                        }
-                                    }
-                                }
-                            }
-                            val modelText = outputTranscript?.text.orEmpty()
-                            if (modelText.isNotBlank()) {
-                                AppStateBus.appendOrUpdateStreamingPriya(modelText)
-                                AppStateBus.updateLiveState(LiveVoiceState.Speaking)
-                            }
-                        }
-                        goAwayHandler = {
-                            Log.w(TAG, "Gemini Live GoAway received")
-                        }
-                    }
-                    session.startAudioConversation(audioConfig)
-                }
+                connectAndRunLiveSession(
+                    chosenVoice = chosenVoice,
+                    memories = memories,
+                    settings = settings,
+                    initialPrompt = initialPrompt,
+                    silentWaitForOwner = silentWaitForOwner
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -316,7 +272,7 @@ class PriyaLiveVoiceManager(
                     raw.contains("Channel was closed", ignoreCase = true) ||
                         raw.contains("403", ignoreCase = true) ||
                         raw.contains("App Check", ignoreCase = true) ->
-                        "সার্ভার লাইভ চ্যানেল বন্ধ করেছে ($raw)। সেটিংস থেকে Debug Token Firebase-এ সেভ আছে কি না দেখুন বা নিচের চ্যাটে লিখে টেস্ট করুন।"
+                        "সার্ভার লাইভ চ্যানেল বন্ধ করেছে ($raw)। ইন্টারনেট/App Check দেখে আবার চেষ্টা করুন অথবা নিচের চ্যাটে লিখে বলুন।"
                     raw.isNotBlank() -> raw
                     else -> "লাইভ ভয়েস সংযোগ ব্যর্থ হয়েছে।"
                 }
@@ -345,21 +301,186 @@ class PriyaLiveVoiceManager(
     }
 
     @OptIn(PublicPreviewAPI::class)
+    private suspend fun connectAndRunLiveSession(
+        chosenVoice: AssistantVoice,
+        memories: List<String>,
+        settings: AssistantSettings,
+        initialPrompt: String?,
+        silentWaitForOwner: Boolean
+    ) {
+        val tools = listOf(Tool.functionDeclarations(toolRegistry.declarations))
+        val systemInstruction = buildSystemPrompt(memories)
+
+        val fastVadConfig = realtimeInputConfig {
+            automaticActivityDetection = activityDetectionConfig {
+                startSensitivity = ActivityDetectionConfig.Sensitivity.HIGH
+                endSensitivity = ActivityDetectionConfig.Sensitivity.HIGH
+                prefixPaddingMs = 120
+                silenceDurationMs = 300
+            }
+        }
+
+        val liveConfigFastVad = liveGenerationConfig {
+            responseModality = ResponseModality.AUDIO
+            speechConfig = SpeechConfig(voice = Voice(chosenVoice.apiVoiceName))
+            inputAudioTranscription = AudioTranscriptionConfig()
+            outputAudioTranscription = AudioTranscriptionConfig()
+            realtimeInputConfig = fastVadConfig
+        }
+
+        val liveConfigStandard = liveGenerationConfig {
+            responseModality = ResponseModality.AUDIO
+            speechConfig = SpeechConfig(voice = Voice(chosenVoice.apiVoiceName))
+            inputAudioTranscription = AudioTranscriptionConfig()
+            outputAudioTranscription = AudioTranscriptionConfig()
+        }
+
+        val minimalAudioConfig = liveGenerationConfig {
+            responseModality = ResponseModality.AUDIO
+        }
+
+        val attemptBuilders: List<Pair<String, LiveGenerationConfigWithTools>> = listOf(
+            "primary-fastvad" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, liveConfigFastVad, tools),
+            "secondary-fastvad" to LiveGenerationConfigWithTools(LIVE_SECONDARY_MODEL, liveConfigFastVad, tools),
+            "primary-standard" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, liveConfigStandard, tools),
+            "primary-minimal-tools" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, minimalAudioConfig, tools),
+            "primary-minimal-bare" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, minimalAudioConfig, null)
+        )
+
+        val startIdx = preferredLiveAttemptIndex.coerceIn(0, attemptBuilders.lastIndex)
+        val orderedIndices = (startIdx until attemptBuilders.size) + (0 until startIdx)
+
+        var lastError: Exception? = null
+        val useBiometricAudioGate = voiceBiometricEngine != null &&
+            (settings.antiNoiseStrictMode ||
+                (settings.ownerVoiceLockEnabled && settings.ownerVoiceprint != null))
+
+        for (attemptIndex in orderedIndices) {
+            val (label, cfg) = attemptBuilders[attemptIndex]
+            val receivedAnyResponse = AtomicBoolean(false)
+            var session: LiveSession? = null
+
+            try {
+                session = withTimeout(LIVE_CONNECT_TIMEOUT_MS) {
+                    Firebase.ai.liveModel(
+                        modelName = cfg.modelName,
+                        generationConfig = cfg.config,
+                        tools = cfg.tools,
+                        systemInstruction = systemInstruction
+                    ).connect()
+                }
+                activeLiveSession = session
+                AppStateBus.updateLiveState(LiveVoiceState.Listening)
+
+                if (!initialPrompt.isNullOrBlank() && !(useBiometricAudioGate && silentWaitForOwner)) {
+                    session.send(initialPrompt)
+                }
+
+                if (useBiometricAudioGate && voiceBiometricEngine != null) {
+                    runBiometricGatedAudioSession(
+                        session = session,
+                        biometrics = voiceBiometricEngine,
+                        silentWaitForOwner = silentWaitForOwner,
+                        onServerResponded = {
+                            receivedAnyResponse.set(true)
+                            preferredLiveAttemptIndex = attemptIndex
+                        }
+                    )
+                } else {
+                    val audioConfig = liveAudioConversationConfig {
+                        enableInterruptions = true
+                        functionCallHandler = { call ->
+                            receivedAnyResponse.set(true)
+                            preferredLiveAttemptIndex = attemptIndex
+                            AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool(call.name))
+                            val response = toolRegistry.executeSync(call)
+                            AppStateBus.updateLiveState(LiveVoiceState.Speaking)
+                            response
+                        }
+                        transcriptHandler = { inputTranscript, outputTranscript ->
+                            receivedAnyResponse.set(true)
+                            preferredLiveAttemptIndex = attemptIndex
+                            val userText = inputTranscript?.text.orEmpty()
+                            if (userText.isNotBlank()) {
+                                AppStateBus.setLastHeardTranscript(userText)
+                                AppStateBus.appendConversation(MessageRole.USER, userText)
+                                AppStateBus.updateLiveState(LiveVoiceState.Listening)
+                                if (sosGuardianManager != null) {
+                                    scope.launch {
+                                        if (sosGuardianManager.matchesSecretSosPhrase(userText)) {
+                                            sosGuardianManager.triggerEmergencySos("লাইভ ভয়েস সিক্রেট SOS")
+                                        }
+                                    }
+                                }
+                            }
+                            val modelText = outputTranscript?.text.orEmpty()
+                            if (modelText.isNotBlank()) {
+                                AppStateBus.appendOrUpdateStreamingPriya(modelText)
+                                AppStateBus.updateLiveState(LiveVoiceState.Speaking)
+                            }
+                        }
+                        goAwayHandler = {
+                            Log.w(TAG, "Gemini Live GoAway received")
+                        }
+                    }
+                    session.startAudioConversation(audioConfig)
+                }
+
+                // Normal completion
+                return
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                val msg = e.message.orEmpty()
+                Log.w(TAG, "Live attempt [$label] failed (responded=${receivedAnyResponse.get()}): $msg", e)
+                runCatching { session?.stopAudioConversation() }
+                runCatching { session?.stopReceiving() }
+                runCatching { session?.close() }
+                activeLiveSession = null
+
+                // If the server closed before responding or connection failed, fast-failover to next attempt
+                val shouldRetryNext = !receivedAnyResponse.get() ||
+                    msg.contains("Channel was closed", ignoreCase = true) ||
+                    e is TimeoutCancellationException
+                if (!shouldRetryNext) {
+                    throw e
+                }
+            }
+        }
+
+        throw lastError ?: IllegalStateException("লাইভ ভয়েস সংযোগ ব্যর্থ হয়েছে।")
+    }
+
+    private data class LiveGenerationConfigWithTools(
+        val modelName: String,
+        val config: LiveGenerationConfig,
+        val tools: List<Tool>?
+    )
+
+    @OptIn(PublicPreviewAPI::class)
     private suspend fun runBiometricGatedAudioSession(
         session: LiveSession,
         biometrics: VoiceBiometricEngine,
-        silentWaitForOwner: Boolean
+        silentWaitForOwner: Boolean,
+        onServerResponded: () -> Unit
     ) {
         val audioInput = biometrics.openProcessedAudioRecord(
             sampleRate = VoiceBiometricEngine.SAMPLE_RATE,
-            preferredBufferBytes = 6400
-        ) ?: throw IllegalStateException("নয়েজ-ফিল্টার অডিও ইনপুট চালু করা যায়নি।")
+            preferredBufferBytes = 3200
+        ) ?: run {
+            delay(180L)
+            biometrics.openProcessedAudioRecord(
+                sampleRate = VoiceBiometricEngine.SAMPLE_RATE,
+                preferredBufferBytes = 3200
+            )
+        } ?: throw IllegalStateException("নয়েজ-ফিল্টার অডিও ইনপুট চালু করা যায়নি।")
 
         val minOutBuf = AudioTrack.getMinBufferSize(
             24_000,
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(8192)
+        ).coerceAtLeast(4096)
         val audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -374,7 +495,7 @@ class PriyaLiveVoiceManager(
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minOutBuf * 2)
+            .setBufferSizeInBytes(minOutBuf)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
@@ -390,6 +511,7 @@ class PriyaLiveVoiceManager(
             coroutineScope {
                 val receiveJob = launch(Dispatchers.IO) {
                     session.receive().collect { msg ->
+                        onServerResponded()
                         when (msg) {
                             is LiveServerContent -> {
                                 if (msg.interrupted) {
@@ -459,9 +581,10 @@ class PriyaLiveVoiceManager(
                 }
 
                 val recordJob = launch(Dispatchers.IO) {
-                    val chunkBytes = 3200 // 100ms @ 16kHz PCM16 mono
+                    val chunkBytes = 1600 // 50ms @ 16kHz PCM16 mono -> 2x faster capture & VAD
                     val buffer = ByteArray(chunkBytes)
-                    val preRoll = ArrayDeque<ByteArray>(3)
+                    val zeroSilence = ByteArray(chunkBytes)
+                    val preRoll = ArrayDeque<ByteArray>(4)
                     var lastMatchedMs = 0L
                     var wasSendingToGemini = false
                     var lastStatusPushMs = 0L
@@ -474,8 +597,8 @@ class PriyaLiveVoiceManager(
                         val chunk = buffer.copyOf(read)
                         val now = System.currentTimeMillis()
 
-                        // If triggered silently via background wake-word and owner never verifies in 7.5s, close silently
-                        if (!verifiedOwnerEver.get() && (now - sessionStartMs) > 7_500L) {
+                        // If triggered silently via background wake-word and owner never verifies in 6.5s, close silently
+                        if (!verifiedOwnerEver.get() && (now - sessionStartMs) > 6_500L) {
                             Log.d(TAG, "Wake-word triggered without owner verification; closing silently")
                             isCustomAudioActive.set(false)
                             break
@@ -526,7 +649,7 @@ class PriyaLiveVoiceManager(
                             }
 
                             if (!wasSendingToGemini) {
-                                // Send clean 300ms pre-roll so the first syllable isn't clipped
+                                // Send clean 200ms pre-roll so the first syllable isn't clipped
                                 while (preRoll.isNotEmpty()) {
                                     val pre = preRoll.removeFirst()
                                     session.sendAudioRealtime(InlineData(pre, "audio/pcm"))
@@ -534,33 +657,39 @@ class PriyaLiveVoiceManager(
                                 wasSendingToGemini = true
                             }
                             session.sendAudioRealtime(InlineData(chunk, "audio/pcm"))
-                        } else if (wasSendingToGemini && !decision.isHumanSpeech && (now - lastMatchedMs) < 680L) {
-                            // Short breath/gap inside owner's sentence -> keep flowing cleanly
+                        } else if (wasSendingToGemini && !decision.isHumanSpeech && (now - lastMatchedMs) < 260L) {
+                            // Brief natural pause/breath inside owner's sentence (260ms max before fast turn end)
                             session.sendAudioRealtime(InlineData(chunk, "audio/pcm"))
                         } else {
                             // Blocked stranger voice OR background noise OR ambient silence
                             if (decision.isHumanSpeech && !decision.isOwnerMatched) {
-                                // Clear pre-roll immediately so another speaker's voice never leaks in
                                 preRoll.clear()
                             } else if (!decision.isHumanSpeech && !decision.isNoiseBlocked) {
-                                if (preRoll.size >= 3) preRoll.removeFirst()
+                                if (preRoll.size >= 4) preRoll.removeFirst()
                                 preRoll.addLast(chunk)
                             }
 
                             if (wasSendingToGemini) {
-                                // Flush 400ms of digital zero silence so Gemini VAD finishes turn cleanly
-                                val zeroSilence = ByteArray(chunkBytes)
-                                repeat(4) {
+                                // Immediate 350ms clean zero-silence flush so Gemini's 300ms server VAD triggers right away
+                                repeat(7) {
                                     session.sendAudioRealtime(InlineData(zeroSilence, "audio/pcm"))
                                 }
                                 wasSendingToGemini = false
+                            } else if (verifiedOwnerEver.get()) {
+                                // Keep audio stream warm with zero-noise packets so WebSocket stays instant
+                                session.sendAudioRealtime(InlineData(zeroSilence, "audio/pcm"))
                             }
                         }
                     }
                 }
 
+                // Wait for either receive or record failure/completion so server closes fail fast
+                val monitorReceive = launch {
+                    receiveJob.join()
+                    recordJob.cancel()
+                }
                 recordJob.join()
-                receiveJob.cancel()
+                monitorReceive.cancel()
             }
         } finally {
             isCustomAudioActive.set(false)
@@ -574,65 +703,6 @@ class PriyaLiveVoiceManager(
             }
             AppStateBus.updateLiveState(LiveVoiceState.Idle)
         }
-    }
-
-    @OptIn(PublicPreviewAPI::class)
-    private suspend fun connectLiveWithFallback(
-        liveConfig: com.google.firebase.ai.type.LiveGenerationConfig,
-        memories: List<String>
-    ): LiveSession {
-        val tools = listOf(Tool.functionDeclarations(toolRegistry.declarations))
-        val systemInstruction = buildSystemPrompt(memories)
-        val minimalAudioConfig = liveGenerationConfig {
-            responseModality = ResponseModality.AUDIO
-        }
-
-        val attempts: List<suspend () -> LiveSession> = listOf(
-            {
-                Firebase.ai.liveModel(
-                    modelName = LIVE_PRIMARY_MODEL,
-                    generationConfig = liveConfig,
-                    tools = tools,
-                    systemInstruction = systemInstruction
-                ).connect()
-            },
-            {
-                Firebase.ai.liveModel(
-                    modelName = LIVE_FALLBACK_MODEL,
-                    generationConfig = liveConfig,
-                    tools = tools,
-                    systemInstruction = systemInstruction
-                ).connect()
-            },
-            {
-                Firebase.ai.liveModel(
-                    modelName = LIVE_FALLBACK_MODEL,
-                    generationConfig = minimalAudioConfig,
-                    tools = tools,
-                    systemInstruction = systemInstruction
-                ).connect()
-            },
-            {
-                Firebase.ai.liveModel(
-                    modelName = LIVE_FALLBACK_MODEL,
-                    generationConfig = minimalAudioConfig,
-                    systemInstruction = systemInstruction
-                ).connect()
-            }
-        )
-
-        var lastError: Exception? = null
-        for ((index, attempt) in attempts.withIndex()) {
-            try {
-                return attempt()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                lastError = e
-                Log.w(TAG, "Live connect attempt #${index + 1} failed: ${e.message}", e)
-            }
-        }
-        throw lastError ?: IllegalStateException("লাইভ ভয়েস সংযোগ ব্যর্থ হয়েছে।")
     }
 
     fun stopSession() = stopLiveVoiceSession()
@@ -663,7 +733,7 @@ class PriyaLiveVoiceManager(
 
         AppStateBus.appendConversation(MessageRole.USER, trimmed)
         _isTextBusy.value = true
-        AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool("চিন্তা করছি..."))
+        AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool("দ্রুত উত্তর তৈরি হচ্ছে..."))
 
         scope.launch {
             try {
@@ -671,36 +741,64 @@ class PriyaLiveVoiceManager(
                     sosGuardianManager.triggerEmergencySos("চ্যাট সিক্রেট SOS")
                 }
                 val memories = settingsRepository.getCurrentMemories().map { it.fact }
-                val primaryModel = createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories)
-                val fallbackModel = createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories)
+                // Ultra-fast MINIMAL thinking primary -> responds in ~1-2.5s; smart fallback if needed
+                val primaryModel = createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories)
+                val fallbackModel = createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories)
+                val streamEntryId = UUID.randomUUID().toString()
+                val historySnapshot = chatHistory.toList()
 
-                val replyText = runWithFallback(primaryModel, fallbackModel) { model ->
-                    val chat = model.startChat(history = chatHistory.toList())
-                    var response = chat.sendMessage(trimmed)
+                val replyText = runWithFallback(
+                    primary = primaryModel,
+                    fallback = fallbackModel,
+                    primaryTimeoutMs = PRIMARY_CHAT_TIMEOUT_MS
+                ) { model ->
+                    val chat = model.startChat(history = historySnapshot)
+                    val overallReply = StringBuilder()
 
+                    suspend fun collectRound(stream: kotlinx.coroutines.flow.Flow<com.google.firebase.ai.type.GenerateContentResponse>): List<FunctionCallPart> {
+                        val calls = mutableListOf<FunctionCallPart>()
+                        stream.collect { chunk ->
+                            val delta = chunk.text
+                            if (!delta.isNullOrEmpty()) {
+                                overallReply.append(delta)
+                                AppStateBus.upsertStreamingPriyaMessage(streamEntryId, overallReply.toString())
+                            }
+                            if (chunk.functionCalls.isNotEmpty()) {
+                                calls.addAll(chunk.functionCalls)
+                            }
+                        }
+                        return calls
+                    }
+
+                    var pendingCalls = collectRound(chat.sendMessageStream(trimmed))
                     var guard = 0
-                    while (response.functionCalls.isNotEmpty() && guard < 8) {
+                    while (pendingCalls.isNotEmpty() && guard < 6) {
                         guard++
-                        val toolResponses = response.functionCalls.map { call ->
+                        AppStateBus.updateLiveState(
+                            LiveVoiceState.ProcessingTool(pendingCalls.first().name)
+                        )
+                        val toolResponses = pendingCalls.map { call ->
                             toolRegistry.execute(call)
                         }
                         val functionContent = content("function") {
                             toolResponses.forEach { part(it) }
                         }
-                        response = chat.sendMessage(functionContent)
+                        if (overallReply.isNotEmpty() && !overallReply.endsWith("\n")) {
+                            overallReply.append("\n")
+                        }
+                        pendingCalls = collectRound(chat.sendMessageStream(functionContent))
                     }
 
-                    response.text.orEmpty()
+                    overallReply.toString().trim()
                 }
 
                 if (replyText.isNotBlank()) {
                     chatHistory.add(content("user") { text(trimmed) })
                     chatHistory.add(content("model") { text(replyText) })
-                    if (chatHistory.size > 20) {
-                        chatHistory.removeAt(0)
+                    while (chatHistory.size > 12) {
                         chatHistory.removeAt(0)
                     }
-                    AppStateBus.appendConversation(MessageRole.PRIYA, replyText)
+                    AppStateBus.upsertStreamingPriyaMessage(streamEntryId, replyText)
                     AppStateBus.updateLiveState(LiveVoiceState.Idle)
                 } else {
                     AppStateBus.updateLiveState(
@@ -732,17 +830,17 @@ class PriyaLiveVoiceManager(
         styleInstruction: String
     ): String {
         val prompt = """
-            নিচের মেসেজটির জন্য একটি সুন্দর ও প্রাসঙ্গিক রিপ্লাই তৈরি করো।
-            অ্যাপ: $appLabel
-            প্রেরক: $sender
+            নিচের মেসেজের জন্য প্রাসঙ্গিক ও সংক্ষিপ্ত রিপ্লাই তৈরি করো।
+            অ্যাপ: $appLabel | প্রেরক: $sender
             মেসেজ: "$incomingText"
             নির্দেশনা: $styleInstruction
-            শুধুমাত্র সরাসরি রিপ্লাই টেক্সটটি দাও, কোনো বাড়তি ব্যাখ্যা বা উদ্ধৃতি চিহ্ন দিও না।
+            শুধুমাত্র সরাসরি রিপ্লাই টেক্সট দাও, কোনো বাড়তি কথা নয়।
         """.trimIndent()
 
         return runWithFallback(
-            primary = primaryUtilityModel,
-            fallback = fallbackUtilityModel
+            primary = fastUtilityModel,
+            fallback = smartUtilityModel,
+            primaryTimeoutMs = PRIMARY_CHAT_TIMEOUT_MS
         ) { model ->
             val buffer = StringBuilder()
             model.generateContentStream(prompt).collect { chunk ->
@@ -758,16 +856,22 @@ class PriyaLiveVoiceManager(
     suspend fun translateScreenTextToBengali(screenSummary: String): String {
         if (screenSummary.isBlank()) return "অনুবাদ করার মতো কোনো টেক্সট পাওয়া যায়নি।"
         val prompt = """
-            নিচে ইউজারের ফোনের বর্তমান স্ক্রিন থেকে নেওয়া টেক্সট দেওয়া হলো।
-            প্রয়োজনীয় তথ্যগুলো সুন্দর, সহজ ও স্বাভাবিক বাংলায় অনুবাদ ও সংক্ষেপে উপস্থাপন করো (অপ্রয়োজনীয় বাটন আইকন বাদ দিয়ে মূল বিষয়বস্তু পরিষ্কারভাবে বোঝাও):
+            নিচের স্ক্রিনের মূল তথ্যগুলো সহজ ও স্বাভাবিক বাংলায় সংক্ষেপে অনুবাদ করো:
 
             $screenSummary
         """.trimIndent()
 
         return try {
-            runWithFallback(primaryUtilityModel, fallbackUtilityModel) { model ->
-                val response = model.generateContent(prompt)
-                response.text?.trim().orEmpty().ifBlank { "স্ক্রিন অনুবাদ করা যায়নি।" }
+            runWithFallback(
+                primary = fastUtilityModel,
+                fallback = smartUtilityModel,
+                primaryTimeoutMs = PRIMARY_CHAT_TIMEOUT_MS
+            ) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(prompt).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString().trim().ifBlank { "স্ক্রিন অনুবাদ করা যায়নি।" }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Screen translation failed", e)
@@ -776,11 +880,11 @@ class PriyaLiveVoiceManager(
     }
 
     suspend fun analyzeImageWithGemini(bitmap: Bitmap, userQuestion: String): String {
-        val scaled = scaleBitmapIfNeeded(bitmap, maxDim = 1280)
+        val scaled = scaleBitmapIfNeeded(bitmap, maxDim = 1024)
         val prompt = if (userQuestion.isBlank()) {
-            "এই ছবিটি ভালোভাবে দেখে এতে থাকা যেকোনো ইংরেজি বা বিদেশি লেখা বাংলায় অনুবাদ করো এবং ছবিতে কী আছে তা সংক্ষেপে সহজ বাংলায় বুঝিয়ে বলো।"
+            "ছবিটি দেখে এতে থাকা বিদেশি লেখা বাংলায় অনুবাদ করো এবং মূল বিষয় সংক্ষেপে বাংলায় বোঝাও।"
         } else {
-            "ছবিটি দেখে ইউজারের প্রশ্নের উত্তর সহজ ও স্পষ্ট বাংলায় দাও। প্রশ্ন: $userQuestion"
+            "ছবিটি দেখে প্রশ্নের উত্তর সহজ বাংলায় দাও: $userQuestion"
         }
 
         val input = content {
@@ -789,9 +893,16 @@ class PriyaLiveVoiceManager(
         }
 
         return try {
-            runWithFallback(primaryUtilityModel, fallbackUtilityModel) { model ->
-                val response = model.generateContent(input)
-                response.text?.trim().orEmpty().ifBlank { "ছবি বিশ্লেষণ থেকে কোনো উত্তর পাওয়া যায়নি।" }
+            runWithFallback(
+                primary = smartUtilityModel,
+                fallback = fastUtilityModel,
+                primaryTimeoutMs = PRIMARY_VISION_TIMEOUT_MS
+            ) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(input).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString().trim().ifBlank { "ছবি বিশ্লেষণ থেকে কোনো উত্তর পাওয়া যায়নি।" }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Image vision analysis failed", e)
