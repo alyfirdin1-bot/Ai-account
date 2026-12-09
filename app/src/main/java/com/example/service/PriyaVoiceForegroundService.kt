@@ -64,6 +64,14 @@ class PriyaVoiceForegroundService : Service() {
         graph.callManager.startListening()
         graph.smartAutomationManager.startMonitoring()
 
+        kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            while (true) {
+                kotlinx.coroutines.delay(12_000L)
+                val isConnected = PriyaAccessibilityService.instance != null
+                AppStateBus.setAccessibilityConnected(isConnected)
+            }
+        }
+
         serviceScope.launch {
             graph.settingsRepository.settingsFlow.collectLatest { settings ->
                 wakeWordEnabled = settings.wakeWordEnabled

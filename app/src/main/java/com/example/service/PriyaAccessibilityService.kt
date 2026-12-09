@@ -14,6 +14,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import com.example.data.AppStateBus
 import com.example.data.MessageRole
+import com.example.device.PriyaSpeechAnnouncer
 import com.example.di.PriyaAppGraph
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -37,6 +38,16 @@ class PriyaAccessibilityService : AccessibilityService() {
         instance = this
         AppStateBus.setAccessibilityConnected(true)
         Log.d(TAG, "PriyaAccessibilityService connected")
+        announceStatus("অ্যাক্সেসিবিলিটি সার্ভিস সফলভাবে কানেক্ট হয়েছে।")
+    }
+
+    private fun announceStatus(message: String) {
+        try {
+            val announcer = PriyaSpeechAnnouncer(applicationContext)
+            announcer.speak(message)
+            AppStateBus.appendConversation(MessageRole.TOOL, message)
+        } catch (_: Exception) {
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -101,6 +112,8 @@ class PriyaAccessibilityService : AccessibilityService() {
 
     override fun onInterrupt() {
         Log.w(TAG, "PriyaAccessibilityService interrupted")
+        AppStateBus.setAccessibilityConnected(false)
+        announceStatus("সতর্কতা! অ্যাক্সেসিবিলিটি সার্ভিস ইন্টারাপ্ট বা ডিসকানেক্ট হয়েছে।")
     }
 
     override fun onDestroy() {
@@ -109,6 +122,7 @@ class PriyaAccessibilityService : AccessibilityService() {
             instance = null
         }
         AppStateBus.setAccessibilityConnected(false)
+        announceStatus("সতর্কতা! অ্যাক্সেসিবিলিটি সার্ভিস বন্ধ হয়ে গেছে।")
         serviceScope.cancel()
     }
 
