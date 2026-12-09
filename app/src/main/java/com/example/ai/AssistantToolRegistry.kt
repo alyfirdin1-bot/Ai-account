@@ -114,12 +114,14 @@ class AssistantToolRegistry(
         FunctionDeclaration(
             name = "read_screen_content",
             description = "Reads the visible text, buttons, and currently open app name from the device screen.",
-            parameters = emptyMap()
+            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "translate_screen_to_bengali",
             description = "Reads text currently visible on the device screen so it can be translated into natural Bengali.",
-            parameters = emptyMap()
+            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "send_message",
@@ -141,12 +143,14 @@ class AssistantToolRegistry(
         FunctionDeclaration(
             name = "answer_incoming_call",
             description = "Answers a currently ringing incoming phone call hands-free by voice.",
-            parameters = emptyMap()
+            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "reject_or_end_call",
             description = "Rejects a ringing call or ends an ongoing phone call hands-free by voice.",
-            parameters = emptyMap()
+            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "toggle_flashlight",
@@ -201,7 +205,8 @@ class AssistantToolRegistry(
         FunctionDeclaration(
             name = "recall_memories",
             description = "Lists all facts and preferences currently saved in Priya's Smart Memory.",
-            parameters = emptyMap()
+            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "delete_memory",
@@ -221,7 +226,8 @@ class AssistantToolRegistry(
         FunctionDeclaration(
             name = "list_voice_notes",
             description = "Reads back the user's saved voice notes.",
-            parameters = emptyMap()
+            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "create_reminder",
@@ -234,7 +240,8 @@ class AssistantToolRegistry(
         FunctionDeclaration(
             name = "list_reminders",
             description = "Lists upcoming and saved reminders.",
-            parameters = emptyMap()
+            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "accessibility_action",
@@ -256,12 +263,14 @@ class AssistantToolRegistry(
         FunctionDeclaration(
             name = "read_recent_messages",
             description = "Reads the latest incoming WhatsApp and Messenger notifications captured on the phone.",
-            parameters = emptyMap()
+            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "get_finance_summary",
             description = "Summarizes user's today and total income/expense (including auto-tracked bKash, Nagad, Rocket, Bank notifications).",
-            parameters = emptyMap()
+            parameters = mapOf("context" to Schema.string(description = "Optional brief context.")),
+            optionalParameters = listOf("context")
         ),
         FunctionDeclaration(
             name = "add_finance_entry",

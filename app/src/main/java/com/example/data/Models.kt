@@ -4,16 +4,19 @@ import android.graphics.Bitmap
 
 enum class AssistantVoice(
     val id: String,
+    val apiVoiceName: String,
     val displayNameBn: String,
     val subtitleBn: String
 ) {
     AOEDE(
         id = "AOEDE",
+        apiVoiceName = "Aoede",
         displayNameBn = "Aoede (আওয়েডে)",
         subtitleBn = "স্বাভাবিক, উষ্ণ ও মিষ্টি নারী কণ্ঠ"
     ),
     KORE(
         id = "KORE",
+        apiVoiceName = "Kore",
         displayNameBn = "Kore (কোরে)",
         subtitleBn = "স্পষ্ট, প্রাণবন্ত ও আত্মবিশ্বাসী কণ্ঠ"
     );

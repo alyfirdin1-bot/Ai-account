@@ -213,7 +213,7 @@ class PriyaLiveVoiceManager(
 
                 val liveConfig = liveGenerationConfig {
                     responseModality = ResponseModality.AUDIO
-                    speechConfig = SpeechConfig(voice = Voice(chosenVoice.id))
+                    speechConfig = SpeechConfig(voice = Voice(chosenVoice.apiVoiceName))
                     inputAudioTranscription = AudioTranscriptionConfig()
                     outputAudioTranscription = AudioTranscriptionConfig()
                 }
@@ -264,11 +264,16 @@ class PriyaLiveVoiceManager(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Live voice session failed", e)
-                AppStateBus.updateLiveState(
-                    LiveVoiceState.Error(
-                        e.localizedMessage ?: "লাইভ ভয়েস সংযোগ ব্যর্থ হয়েছে।"
-                    )
-                )
+                val raw = e.localizedMessage.orEmpty()
+                val friendlyMessage = when {
+                    raw.contains("Channel was closed", ignoreCase = true) ||
+                        raw.contains("403", ignoreCase = true) ||
+                        raw.contains("App Check", ignoreCase = true) ->
+                        "সার্ভার লাইভ চ্যানেল বন্ধ করেছে ($raw)। সেটিংস থেকে Debug Token Firebase-এ সেভ আছে কি না দেখুন বা নিচের চ্যাটে লিখে টেস্ট করুন।"
+                    raw.isNotBlank() -> raw
+                    else -> "লাইভ ভয়েস সংযোগ ব্যর্থ হয়েছে।"
+                }
+                AppStateBus.updateLiveState(LiveVoiceState.Error(friendlyMessage))
             } finally {
                 onSessionEnded?.invoke()
             }
@@ -282,26 +287,56 @@ class PriyaLiveVoiceManager(
     ): LiveSession {
         val tools = listOf(Tool.functionDeclarations(toolRegistry.declarations))
         val systemInstruction = buildSystemPrompt(memories)
-        return try {
-            val primary = Firebase.ai.liveModel(
-                modelName = LIVE_PRIMARY_MODEL,
-                generationConfig = liveConfig,
-                tools = tools,
-                systemInstruction = systemInstruction
-            )
-            primary.connect()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.w(TAG, "Primary live model connect failed; trying fallback", e)
-            val fallback = Firebase.ai.liveModel(
-                modelName = LIVE_FALLBACK_MODEL,
-                generationConfig = liveConfig,
-                tools = tools,
-                systemInstruction = systemInstruction
-            )
-            fallback.connect()
+        val minimalAudioConfig = liveGenerationConfig {
+            responseModality = ResponseModality.AUDIO
         }
+
+        val attempts: List<suspend () -> LiveSession> = listOf(
+            {
+                Firebase.ai.liveModel(
+                    modelName = LIVE_PRIMARY_MODEL,
+                    generationConfig = liveConfig,
+                    tools = tools,
+                    systemInstruction = systemInstruction
+                ).connect()
+            },
+            {
+                Firebase.ai.liveModel(
+                    modelName = LIVE_FALLBACK_MODEL,
+                    generationConfig = liveConfig,
+                    tools = tools,
+                    systemInstruction = systemInstruction
+                ).connect()
+            },
+            {
+                Firebase.ai.liveModel(
+                    modelName = LIVE_FALLBACK_MODEL,
+                    generationConfig = minimalAudioConfig,
+                    tools = tools,
+                    systemInstruction = systemInstruction
+                ).connect()
+            },
+            {
+                Firebase.ai.liveModel(
+                    modelName = LIVE_FALLBACK_MODEL,
+                    generationConfig = minimalAudioConfig,
+                    systemInstruction = systemInstruction
+                ).connect()
+            }
+        )
+
+        var lastError: Exception? = null
+        for ((index, attempt) in attempts.withIndex()) {
+            try {
+                return attempt()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                lastError = e
+                Log.w(TAG, "Live connect attempt #${index + 1} failed: ${e.message}", e)
+            }
+        }
+        throw lastError ?: IllegalStateException("লাইভ ভয়েস সংযোগ ব্যর্থ হয়েছে।")
     }
 
     fun stopSession() = stopLiveVoiceSession()

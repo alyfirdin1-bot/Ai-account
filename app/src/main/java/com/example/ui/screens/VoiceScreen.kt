@@ -487,10 +487,10 @@ private fun LiveVoiceHeroCard(
 
             Text(
                 text = statusTitle,
-                style = MaterialTheme.typography.titleMedium,
+                style = if (liveState is LiveVoiceState.Error) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
                 color = if (liveState is LiveVoiceState.Error) PriyaRose else TextPrimary,
                 textAlign = TextAlign.Center,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis
             )
 
