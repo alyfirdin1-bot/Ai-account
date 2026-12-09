@@ -106,6 +106,16 @@
                 android:resource="@xml/priya_accessibility_config" />
         </service>
 
+        <!-- Caller ID Lookup via Android 10+ CallScreening Role (no READ_CALL_LOG needed) -->
+        <service
+            android:name=".service.PriyaCallScreeningService"
+            android:exported="true"
+            android:permission="android.permission.BIND_SCREENING_SERVICE">
+            <intent-filter>
+                <action android:name="android.telecom.CallScreeningService" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name=".service.ReminderBroadcastReceiver"
             android:exported="false" />

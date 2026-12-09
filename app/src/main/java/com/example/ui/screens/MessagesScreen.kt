@@ -69,6 +69,8 @@ fun MessagesScreen(
     onOpenNotificationSettings: () -> Unit,
     onToggleWhatsAppAutoReply: (Boolean) -> Unit,
     onToggleMessengerAutoReply: (Boolean) -> Unit,
+    onToggleAutoSpeakMessages: (Boolean) -> Unit,
+    onTestSpeechReadout: () -> Unit,
     onSaveAutoReplyInstruction: (String) -> Unit,
     onSendAiReply: (CapturedMessage) -> Unit,
     onSendManualReply: (String, String) -> Unit,
@@ -213,6 +215,33 @@ fun MessagesScreen(
                         )
                     }
 
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "মেসেজ এলে মুখে পড়ে শোনান (Voice)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "মেসেজ ও পাঠানো উত্তর প্রিয়া অটোমেটিক মুখে বলবে",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = settings.autoSpeakIncomingMessages,
+                            onCheckedChange = onToggleAutoSpeakMessages,
+                            colors = SwitchDefaults.colors(checkedTrackColor = PriyaEmerald),
+                            modifier = Modifier.testTag("auto_speak_messages_switch")
+                        )
+                    }
+
                     Spacer(modifier = Modifier.height(14.dp))
 
                     OutlinedTextField(
@@ -233,14 +262,26 @@ fun MessagesScreen(
 
                     Spacer(modifier = Modifier.height(8.dp))
 
-                    OutlinedButton(
-                        onClick = { onSaveAutoReplyInstruction(instructionDraft) },
-                        modifier = Modifier
-                            .align(Alignment.End)
-                            .minimumInteractiveComponentSize()
-                            .testTag("save_autoreply_style_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text("নির্দেশনা সেভ করুন", color = PriyaTeal)
+                        OutlinedButton(
+                            onClick = onTestSpeechReadout,
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("test_message_speech_button")
+                        ) {
+                            Text("কণ্ঠ টেস্ট করুন", color = PriyaSky)
+                        }
+                        OutlinedButton(
+                            onClick = { onSaveAutoReplyInstruction(instructionDraft) },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("save_autoreply_style_button")
+                        ) {
+                            Text("নির্দেশনা সেভ করুন", color = PriyaTeal)
+                        }
                     }
                 }
             }

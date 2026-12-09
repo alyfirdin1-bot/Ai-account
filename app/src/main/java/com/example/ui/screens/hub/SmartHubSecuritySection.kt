@@ -28,9 +28,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CameraFront
 import androidx.compose.material.icons.filled.Emergency
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HourglassTop
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.VolumeOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,6 +69,7 @@ import com.example.data.AppUsageStat
 import com.example.data.AssistantSettings
 import com.example.data.IntruderLogEntry
 import com.example.ui.SystemPermissionsStatus
+import com.example.ui.VoiceEnrollmentUiState
 import com.example.ui.theme.MidnightCard
 import com.example.ui.theme.MidnightOutline
 import com.example.ui.theme.MidnightSurfaceVariant
@@ -86,10 +90,17 @@ import java.util.Locale
 fun LazyListScope.smartHubSecuritySection(
     settings: AssistantSettings,
     permissions: SystemPermissionsStatus,
+    voiceEnrollmentState: VoiceEnrollmentUiState,
     antiTheftState: AntiTheftState,
     sosActiveMessage: String?,
     intruderLogs: List<IntruderLogEntry>,
     appUsageStats: List<AppUsageStat>,
+    onToggleOwnerVoiceLock: (Boolean) -> Unit,
+    onToggleAntiNoiseStrict: (Boolean) -> Unit,
+    onSetVoiceMatchThreshold: (Int) -> Unit,
+    onRecordVoiceSample: () -> Unit,
+    onTestOwnerVoiceMatch: () -> Unit,
+    onClearVoiceprint: () -> Unit,
     onUpdateSosConfig: (Boolean, String, String, String) -> Unit,
     onTriggerSosNow: () -> Unit,
     onStopSosAlert: () -> Unit,
@@ -104,6 +115,20 @@ fun LazyListScope.smartHubSecuritySection(
     onSetAppDailyLimit: (String, String, Int) -> Unit,
     onRefreshUsageStats: () -> Unit
 ) {
+    // 0. Real-Time Owner-Only Voice Biometrics & Anti-Noise Lock
+    item {
+        VoiceBiometricsLockCard(
+            settings = settings,
+            enrollState = voiceEnrollmentState,
+            onToggleOwnerLock = onToggleOwnerVoiceLock,
+            onToggleAntiNoiseStrict = onToggleAntiNoiseStrict,
+            onSetThreshold = onSetVoiceMatchThreshold,
+            onRecordSample = onRecordVoiceSample,
+            onTestMatch = onTestOwnerVoiceMatch,
+            onClearProfile = onClearVoiceprint
+        )
+    }
+
     // 1. Voice Secret SOS & Safety Guardian
     item {
         SosGuardianCard(
@@ -481,3 +506,161 @@ private fun FocusWellbeingCard(
         }
     }
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun VoiceBiometricsLockCard(
+    settings: AssistantSettings,
+    enrollState: VoiceEnrollmentUiState,
+    onToggleOwnerLock: (Boolean) -> Unit,
+    onToggleAntiNoiseStrict: (Boolean) -> Unit,
+    onSetThreshold: (Int) -> Unit,
+    onRecordSample: () -> Unit,
+    onTestMatch: () -> Unit,
+    onClearProfile: () -> Unit
+) {
+    val context = LocalContext.current
+    val micPermLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) onRecordSample()
+    }
+    val hasProfile = settings.ownerVoiceprint != null
+    val samplePrompts = remember {
+        listOf(
+            "\"হ্যালো প্রিয়া, আজকের সময় ও আবহাওয়া বলো\"",
+            "\"প্রিয়া, আমার ফোনের কাজগুলো তুমি সামলে নাও\"",
+            "\"আমি তোমার মালিক বলছি, অন্য কারো কথা শুনবে না\""
+        )
+    }
+    val currentPrompt = samplePrompts[enrollState.completedSamples.coerceIn(0, samplePrompts.lastIndex)]
+
+    Surface(
+        shape = RoundedCornerShape(22.dp),
+        color = if (settings.ownerVoiceLockEnabled && hasProfile) PriyaTeal.copy(alpha = 0.08f) else MidnightCard,
+        modifier = Modifier
+            .widthIn(max = 680.dp)
+            .fillMaxWidth()
+            .border(
+                1.dp,
+                if (settings.ownerVoiceLockEnabled && hasProfile) PriyaTeal else MidnightOutline,
+                RoundedCornerShape(22.dp)
+            )
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = if (hasProfile) Icons.Filled.VerifiedUser else Icons.Filled.GraphicEq,
+                        contentDescription = null,
+                        tint = if (hasProfile) PriyaEmerald else PriyaTeal
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text("মালিকের ভয়েস লক ও অ্যান্টি-নয়েজ (Voice ID)", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
+                        Text(
+                            if (hasProfile) "ভয়েসপ্রিন্ট সেভ আছে (পিচ ${settings.ownerVoiceprint!!.baselinePitchHz.toInt()} Hz)"
+                            else "শুধু আপনার কণ্ঠের সাথে ম্যাচ হলেই রিয়েল-টাইমে উত্তর দেবে",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (hasProfile) PriyaEmerald else TextSecondary
+                        )
+                    }
+                }
+            }
+
+            GuardSwitchRow(
+                title = "শুধু আমার কণ্ঠ ম্যাচ করলে উত্তর (Owner Voice Lock)",
+                checked = settings.ownerVoiceLockEnabled,
+                onCheckedChange = onToggleOwnerLock,
+                tag = "owner_voice_lock_switch"
+            )
+            GuardSwitchRow(
+                title = "ব্যাকগ্রাউন্ড নয়েজ ও অন্য আওয়াজ ফিল্টার (Anti-Noise DSP)",
+                checked = settings.antiNoiseStrictMode,
+                onCheckedChange = onToggleAntiNoiseStrict,
+                tag = "anti_noise_strict_switch"
+            )
+
+            Text("ভয়েস ম্যাচ কড়াকড়ি (বর্তমান: ${settings.voiceMatchThresholdPercent}%):", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(70 to "সহজ ৭০%", 78 to "ব্যালেন্সড ৭৮%", 86 to "কঠোর ৮৬%").forEach { (pct, label) ->
+                    FilterChip(
+                        selected = settings.voiceMatchThresholdPercent == pct,
+                        onClick = { onSetThreshold(pct) },
+                        label = { Text(label) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PriyaTeal,
+                            selectedLabelColor = MidnightVoid,
+                            labelColor = TextSecondary
+                        )
+                    )
+                }
+            }
+
+            Surface(shape = RoundedCornerShape(14.dp), color = MidnightSurfaceVariant, modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (hasProfile) "নতুন করে ৩টি স্যাম্পল দিয়ে ভয়েসপ্রিন্ট আপডেট করতে পারেন:"
+                        else "কণ্ঠ এনরোল করুন (ধাপ ${enrollState.completedSamples + 1}/৩) — নিচের বাক্যটি পরিষ্কারভাবে বলুন:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = PriyaSky
+                    )
+                    Text(currentPrompt, style = MaterialTheme.typography.bodyMedium, color = TextPrimary)
+
+                    if (enrollState.isEnrolling || enrollState.isTesting) {
+                        LinearProgressIndicator(
+                            progress = { enrollState.progress },
+                            color = PriyaTeal,
+                            trackColor = MidnightOutline,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+
+                    if (!enrollState.lastTestResultBn.isNullOrBlank()) {
+                        Text(enrollState.lastTestResultBn, style = MaterialTheme.typography.labelMedium, color = PriyaAmber)
+                    }
+
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                                    onRecordSample()
+                                } else {
+                                    micPermLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                                }
+                            },
+                            enabled = !enrollState.isEnrolling && !enrollState.isTesting,
+                            colors = ButtonDefaults.buttonColors(containerColor = PriyaTeal, contentColor = MidnightVoid),
+                            modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("enroll_voice_sample_button")
+                        ) {
+                            Icon(Icons.Filled.Mic, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                if (enrollState.isEnrolling) "শুনছি..."
+                                else "স্যাম্পল ${enrollState.completedSamples + 1}/৩ রেকর্ড"
+                            )
+                        }
+
+                        if (hasProfile) {
+                            OutlinedButton(
+                                onClick = onTestMatch,
+                                enabled = !enrollState.isEnrolling && !enrollState.isTesting,
+                                modifier = Modifier.weight(1f).minimumInteractiveComponentSize().testTag("test_voiceprint_button")
+                            ) {
+                                Text(if (enrollState.isTesting) "টেস্ট চলছে..." else "ভয়েস টেস্ট", color = PriyaEmerald)
+                            }
+                        }
+                    }
+
+                    if (hasProfile) {
+                        OutlinedButton(
+                            onClick = onClearProfile,
+                            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
+                        ) {
+                            Text("ভয়েসপ্রিন্ট রিসেট করুন", color = PriyaRose)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+

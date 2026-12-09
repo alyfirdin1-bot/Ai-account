@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
@@ -28,12 +29,16 @@ class AssistantSettingsRepository(private val context: Context) {
         val WAKE_WORD_PHRASE = stringPreferencesKey("wake_word_phrase")
         val AUTO_REPLY_WHATSAPP = booleanPreferencesKey("auto_reply_whatsapp")
         val AUTO_REPLY_MESSENGER = booleanPreferencesKey("auto_reply_messenger")
+        val AUTO_SPEAK_INCOMING_MESSAGES = booleanPreferencesKey("auto_speak_incoming_messages")
         val AUTO_REPLY_INSTRUCTION = stringPreferencesKey("auto_reply_instruction")
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val APP_LOCK_PIN = stringPreferencesKey("app_lock_pin")
         val LOCKED_PACKAGES = stringSetPreferencesKey("locked_packages")
         val FLOATING_ORB_ENABLED = booleanPreferencesKey("floating_orb_enabled")
         val CALLER_ID_ANNOUNCE_ENABLED = booleanPreferencesKey("caller_id_announce_enabled")
+        val AUTO_ANSWER_CALLS_ENABLED = booleanPreferencesKey("auto_answer_calls_enabled")
+        val AUTO_ANSWER_DELAY_SECONDS = intPreferencesKey("auto_answer_delay_seconds")
+        val AUTO_ANSWER_SPEAKER_ON = booleanPreferencesKey("auto_answer_speaker_on")
 
         // New Advanced Systems
         val INTRUDER_SELFIE_ENABLED = booleanPreferencesKey("intruder_selfie_enabled")
@@ -45,6 +50,10 @@ class AssistantSettingsRepository(private val context: Context) {
         val FOCUS_END_TIME = longPreferencesKey("focus_end_time")
         val FOCUS_BLOCKED_PACKAGES = stringSetPreferencesKey("focus_blocked_packages")
         val FINANCE_AUTO_TRACK_ENABLED = booleanPreferencesKey("finance_auto_track_enabled")
+        val OWNER_VOICE_LOCK_ENABLED = booleanPreferencesKey("owner_voice_lock_enabled")
+        val VOICE_MATCH_THRESHOLD = intPreferencesKey("voice_match_threshold")
+        val ANTI_NOISE_STRICT_MODE = booleanPreferencesKey("anti_noise_strict_mode")
+        val OWNER_VOICEPRINT_JSON = stringPreferencesKey("owner_voiceprint_json")
 
         val MEMORIES_JSON = stringPreferencesKey("memories_json")
         val NOTES_JSON = stringPreferencesKey("notes_json")
@@ -60,8 +69,9 @@ class AssistantSettingsRepository(private val context: Context) {
             voice = AssistantVoice.fromId(prefs[Keys.VOICE_ID] ?: AssistantVoice.AOEDE.id),
             wakeWordEnabled = prefs[Keys.WAKE_WORD_ENABLED] ?: true,
             wakeWordPhrase = prefs[Keys.WAKE_WORD_PHRASE] ?: "হ্যালো প্রিয়া",
-            autoReplyWhatsApp = prefs[Keys.AUTO_REPLY_WHATSAPP] ?: false,
-            autoReplyMessenger = prefs[Keys.AUTO_REPLY_MESSENGER] ?: false,
+            autoReplyWhatsApp = prefs[Keys.AUTO_REPLY_WHATSAPP] ?: true,
+            autoReplyMessenger = prefs[Keys.AUTO_REPLY_MESSENGER] ?: true,
+            autoSpeakIncomingMessages = prefs[Keys.AUTO_SPEAK_INCOMING_MESSAGES] ?: true,
             autoReplyInstruction = prefs[Keys.AUTO_REPLY_INSTRUCTION]
                 ?: "ভদ্র, স্বাভাবিক ও সংক্ষিপ্ত বাংলায় উত্তর দাও",
             appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: true,
@@ -69,6 +79,9 @@ class AssistantSettingsRepository(private val context: Context) {
             lockedPackages = prefs[Keys.LOCKED_PACKAGES] ?: emptySet(),
             floatingOrbEnabled = prefs[Keys.FLOATING_ORB_ENABLED] ?: false,
             callerIdAnnounceEnabled = prefs[Keys.CALLER_ID_ANNOUNCE_ENABLED] ?: true,
+            autoAnswerCallsEnabled = prefs[Keys.AUTO_ANSWER_CALLS_ENABLED] ?: true,
+            autoAnswerDelaySeconds = (prefs[Keys.AUTO_ANSWER_DELAY_SECONDS] ?: 3).coerceIn(2, 6),
+            autoAnswerSpeakerOn = prefs[Keys.AUTO_ANSWER_SPEAKER_ON] ?: false,
             intruderSelfieEnabled = prefs[Keys.INTRUDER_SELFIE_ENABLED] ?: true,
             sosEnabled = prefs[Keys.SOS_ENABLED] ?: true,
             sosSecretPhrase = prefs[Keys.SOS_SECRET_PHRASE] ?: "বাঁচাও প্রিয়া",
@@ -77,7 +90,11 @@ class AssistantSettingsRepository(private val context: Context) {
             focusModeEnabled = prefs[Keys.FOCUS_MODE_ENABLED] ?: false,
             focusEndTimeMillis = prefs[Keys.FOCUS_END_TIME] ?: 0L,
             focusBlockedPackages = prefs[Keys.FOCUS_BLOCKED_PACKAGES] ?: emptySet(),
-            financeAutoTrackEnabled = prefs[Keys.FINANCE_AUTO_TRACK_ENABLED] ?: true
+            financeAutoTrackEnabled = prefs[Keys.FINANCE_AUTO_TRACK_ENABLED] ?: true,
+            ownerVoiceLockEnabled = prefs[Keys.OWNER_VOICE_LOCK_ENABLED] ?: false,
+            voiceMatchThresholdPercent = (prefs[Keys.VOICE_MATCH_THRESHOLD] ?: 78).coerceIn(58, 94),
+            antiNoiseStrictMode = prefs[Keys.ANTI_NOISE_STRICT_MODE] ?: true,
+            ownerVoiceprint = parseVoiceprint(prefs[Keys.OWNER_VOICEPRINT_JSON])
         )
     }
 
@@ -139,6 +156,10 @@ class AssistantSettingsRepository(private val context: Context) {
         context.assistantDataStore.edit { it[Keys.AUTO_REPLY_MESSENGER] = enabled }
     }
 
+    suspend fun setAutoSpeakIncomingMessages(enabled: Boolean) {
+        context.assistantDataStore.edit { it[Keys.AUTO_SPEAK_INCOMING_MESSAGES] = enabled }
+    }
+
     suspend fun setAutoReplyInstruction(instruction: String) {
         context.assistantDataStore.edit { it[Keys.AUTO_REPLY_INSTRUCTION] = instruction.trim() }
     }
@@ -178,6 +199,18 @@ class AssistantSettingsRepository(private val context: Context) {
         context.assistantDataStore.edit { it[Keys.CALLER_ID_ANNOUNCE_ENABLED] = enabled }
     }
 
+    suspend fun setAutoAnswerCallsEnabled(enabled: Boolean) {
+        context.assistantDataStore.edit { it[Keys.AUTO_ANSWER_CALLS_ENABLED] = enabled }
+    }
+
+    suspend fun setAutoAnswerDelaySeconds(seconds: Int) {
+        context.assistantDataStore.edit { it[Keys.AUTO_ANSWER_DELAY_SECONDS] = seconds.coerceIn(2, 6) }
+    }
+
+    suspend fun setAutoAnswerSpeakerOn(enabled: Boolean) {
+        context.assistantDataStore.edit { it[Keys.AUTO_ANSWER_SPEAKER_ON] = enabled }
+    }
+
     suspend fun setIntruderSelfieEnabled(enabled: Boolean) {
         context.assistantDataStore.edit { it[Keys.INTRUDER_SELFIE_ENABLED] = enabled }
     }
@@ -211,6 +244,36 @@ class AssistantSettingsRepository(private val context: Context) {
 
     suspend fun setFinanceAutoTrackEnabled(enabled: Boolean) {
         context.assistantDataStore.edit { it[Keys.FINANCE_AUTO_TRACK_ENABLED] = enabled }
+    }
+
+    suspend fun setOwnerVoiceLockEnabled(enabled: Boolean) {
+        context.assistantDataStore.edit { it[Keys.OWNER_VOICE_LOCK_ENABLED] = enabled }
+    }
+
+    suspend fun setVoiceMatchThresholdPercent(percent: Int) {
+        context.assistantDataStore.edit {
+            it[Keys.VOICE_MATCH_THRESHOLD] = percent.coerceIn(58, 94)
+        }
+    }
+
+    suspend fun setAntiNoiseStrictMode(enabled: Boolean) {
+        context.assistantDataStore.edit { it[Keys.ANTI_NOISE_STRICT_MODE] = enabled }
+    }
+
+    suspend fun saveOwnerVoiceprint(profile: OwnerVoiceprintProfile, autoEnableLock: Boolean = true) {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.OWNER_VOICEPRINT_JSON] = serializeVoiceprint(profile)
+            if (autoEnableLock) {
+                prefs[Keys.OWNER_VOICE_LOCK_ENABLED] = true
+            }
+        }
+    }
+
+    suspend fun clearOwnerVoiceprint() {
+        context.assistantDataStore.edit { prefs ->
+            prefs.remove(Keys.OWNER_VOICEPRINT_JSON)
+            prefs[Keys.OWNER_VOICE_LOCK_ENABLED] = false
+        }
     }
 
     suspend fun addMemory(fact: String): MemoryItem {
@@ -566,5 +629,32 @@ class AssistantSettingsRepository(private val context: Context) {
             })
         }
         return arr.toString()
+    }
+
+    private fun parseVoiceprint(raw: String?): OwnerVoiceprintProfile? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val obj = JSONObject(raw)
+            val vecArr = obj.getJSONArray("featureVector")
+            val vec = (0 until vecArr.length()).map { vecArr.getDouble(it).toFloat() }
+            if (vec.isEmpty()) return null
+            OwnerVoiceprintProfile(
+                featureVector = vec,
+                baselinePitchHz = obj.optDouble("baselinePitchHz", 155.0).toFloat(),
+                sampleCount = obj.optInt("sampleCount", 1),
+                updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+            )
+        }.getOrNull()
+    }
+
+    private fun serializeVoiceprint(profile: OwnerVoiceprintProfile): String {
+        val vecArr = JSONArray()
+        profile.featureVector.forEach { vecArr.put(it.toDouble()) }
+        return JSONObject().apply {
+            put("featureVector", vecArr)
+            put("baselinePitchHz", profile.baselinePitchHz.toDouble())
+            put("sampleCount", profile.sampleCount)
+            put("updatedAtMillis", profile.updatedAtMillis)
+        }.toString()
     }
 }

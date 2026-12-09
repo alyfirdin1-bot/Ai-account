@@ -4,10 +4,11 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.ContactsContract
-import android.speech.tts.TextToSpeech
 import android.telecom.TelecomManager
 import android.telephony.PhoneStateListener
 import android.telephony.TelephonyCallback
@@ -16,27 +17,47 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.data.AppStateBus
 import com.example.data.AssistantSettingsRepository
+import com.example.data.MessageRole
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 private const val TAG = "PriyaCallManager"
 
+data class CallerDetails(
+    val savedContactName: String?,
+    val phoneNumber: String?,
+    val isSavedInContacts: Boolean
+) {
+    fun uiLabel(): String = when {
+        !savedContactName.isNullOrBlank() && !phoneNumber.isNullOrBlank() ->
+            "$savedContactName ($phoneNumber)"
+        !savedContactName.isNullOrBlank() -> savedContactName
+        !phoneNumber.isNullOrBlank() -> "সেভ নেই ($phoneNumber)"
+        else -> "অজানা নম্বর"
+    }
+}
+
 class PriyaCallManager(
     private val context: Context,
-    private val settingsRepository: AssistantSettingsRepository
+    private val settingsRepository: AssistantSettingsRepository,
+    private val speechAnnouncer: PriyaSpeechAnnouncer = PriyaSpeechAnnouncer(context)
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val telephonyManager = context.getSystemService(Context.TELEPHONY_SERVICE) as TelephonyManager
     private val telecomManager = context.getSystemService(Context.TELECOM_SERVICE) as TelecomManager
+    private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
     private var isListening = false
-    private var lastAnnouncedTime = 0L
     private var lastCallState = TelephonyManager.CALL_STATE_IDLE
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    private var lastAnnouncedTime = 0L
+    private var lastAnnouncedSpecific = false
+
+    private var pendingFallbackJob: Job? = null
+    private var autoAnswerJob: Job? = null
 
     private var telephonyCallback: Any? = null
     @Suppress("DEPRECATION")
@@ -49,7 +70,7 @@ class PriyaCallManager(
         ) {
             return
         }
-        initTts()
+        speechAnnouncer.warmup()
 
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -103,34 +124,114 @@ class PriyaCallManager(
 
         when (state) {
             TelephonyManager.CALL_STATE_RINGING -> {
-                val label = resolveCallerLabel(incomingNumber)
-                    ?: AppStateBus.incomingCallerLabel.value
-                    ?: "অজানা নম্বর"
-                AppStateBus.setIncomingCallerLabel(label)
-                announceCallerIfEnabled(label)
+                lastAnnouncedSpecific = false
+                if (!incomingNumber.isNullOrBlank()) {
+                    onIncomingCallSignal(rawNumber = incomingNumber, rawLabel = null)
+                } else {
+                    // Wait briefly (400ms) for CallScreeningService or Dialer notification to deliver exact number/name
+                    pendingFallbackJob?.cancel()
+                    pendingFallbackJob = scope.launch {
+                        delay(420L)
+                        if (lastCallState == TelephonyManager.CALL_STATE_RINGING && !lastAnnouncedSpecific) {
+                            processIncomingCaller(CallerDetails(null, null, false), isSpecific = false)
+                        }
+                    }
+                }
             }
+
+            TelephonyManager.CALL_STATE_OFFHOOK -> {
+                pendingFallbackJob?.cancel()
+                autoAnswerJob?.cancel()
+            }
+
             TelephonyManager.CALL_STATE_IDLE -> {
+                pendingFallbackJob?.cancel()
+                autoAnswerJob?.cancel()
+                lastAnnouncedSpecific = false
                 AppStateBus.setIncomingCallerLabel(null)
             }
         }
     }
 
-    fun onDialerNotificationCallerDetected(callerLabel: String) {
-        val clean = callerLabel.trim()
-        if (clean.isEmpty()) return
-        AppStateBus.setIncomingCallerLabel(clean)
-        announceCallerIfEnabled(clean)
+    fun onDialerNotificationCallerDetected(
+        rawTitle: String,
+        rawText: String = "",
+        rawSubText: String = ""
+    ) {
+        val numberFromText = extractPhoneCandidate(rawTitle)
+            ?: extractPhoneCandidate(rawText)
+            ?: extractPhoneCandidate(rawSubText)
+        val cleanTitle = rawTitle.trim().takeIf { it.isNotEmpty() && !isGenericCallTitle(it) }
+        if (numberFromText == null && cleanTitle == null) return
+        onIncomingCallSignal(rawNumber = numberFromText, rawLabel = cleanTitle)
     }
 
-    private fun announceCallerIfEnabled(callerLabel: String) {
-        val now = System.currentTimeMillis()
-        if (now - lastAnnouncedTime < 7_000L) return
-        lastAnnouncedTime = now
-
+    fun onIncomingCallSignal(rawNumber: String?, rawLabel: String?) {
+        pendingFallbackJob?.cancel()
         scope.launch {
-            val enabled = settingsRepository.getCurrentSettings().callerIdAnnounceEnabled
-            if (!enabled) return@launch
-            speakCallerAnnouncement("কল এসেছে: $callerLabel।")
+            val details = resolveCallerDetails(rawNumber, rawLabel)
+            val isSpecific = !details.savedContactName.isNullOrBlank() || !details.phoneNumber.isNullOrBlank()
+            processIncomingCaller(details, isSpecific = isSpecific)
+        }
+    }
+
+    private suspend fun processIncomingCaller(details: CallerDetails, isSpecific: Boolean) {
+        val now = System.currentTimeMillis()
+        // If we already spoke a generic notice ("অজানা নম্বর") but now resolved the real name, speak the update!
+        val recentlySpoken = (now - lastAnnouncedTime) < 8_000L
+        if (recentlySpoken && (lastAnnouncedSpecific || !isSpecific)) {
+            AppStateBus.setIncomingCallerLabel(details.uiLabel())
+            return
+        }
+
+        lastAnnouncedTime = now
+        if (isSpecific) lastAnnouncedSpecific = true
+
+        val uiText = details.uiLabel()
+        AppStateBus.setIncomingCallerLabel(uiText)
+
+        val settings = settingsRepository.getCurrentSettings()
+        if (settings.callerIdAnnounceEnabled) {
+            val speechMsg = buildCallerSpeechText(details, autoAnswer = settings.autoAnswerCallsEnabled)
+            speechAnnouncer.speak(speechMsg, flushCurrent = true)
+            AppStateBus.appendConversation(MessageRole.PRIYA, "📞 $speechMsg")
+        }
+
+        if (settings.autoAnswerCallsEnabled) {
+            scheduleAutoAnswer(
+                delaySeconds = settings.autoAnswerDelaySeconds,
+                turnOnSpeaker = settings.autoAnswerSpeakerOn,
+                callerLabel = uiText
+            )
+        }
+    }
+
+    private fun scheduleAutoAnswer(
+        delaySeconds: Int,
+        turnOnSpeaker: Boolean,
+        callerLabel: String
+    ) {
+        if (autoAnswerJob?.isActive == true) return
+        autoAnswerJob = scope.launch {
+            val waitMs = (delaySeconds * 1000L).coerceIn(1_500L, 8_000L)
+            delay(waitMs)
+            // Ensure call wasn't already answered or cancelled while waiting
+            if (lastCallState == TelephonyManager.CALL_STATE_OFFHOOK) return@launch
+            if (lastCallState == TelephonyManager.CALL_STATE_IDLE) return@launch
+
+            val res = answerIncomingCall()
+            if (res.isSuccess) {
+                AppStateBus.appendConversation(MessageRole.PRIYA, "✅ অটো-রিসিভ করা হয়েছে: $callerLabel")
+                if (turnOnSpeaker) {
+                    delay(650L)
+                    enableSpeakerphoneSafely()
+                }
+            } else {
+                val err = res.exceptionOrNull()?.message
+                if (!err.isNullOrBlank()) {
+                    Log.w(TAG, "Auto-answer failed: $err")
+                }
+            }
         }
     }
 
@@ -155,6 +256,7 @@ class PriyaCallManager(
 
     @SuppressLint("MissingPermission")
     fun rejectOrEndCall(): Result<String> {
+        autoAnswerJob?.cancel()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
             return Result.failure(IllegalStateException("এই অ্যান্ড্রয়েড ভার্সনে কল কাটা সমর্থিত নয়।"))
         }
@@ -177,14 +279,75 @@ class PriyaCallManager(
         }
     }
 
-    private fun resolveCallerLabel(rawNumber: String?): String? {
-        val number = rawNumber?.trim().orEmpty()
-        if (number.isEmpty()) return null
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_CONTACTS)
-            != PackageManager.PERMISSION_GRANTED
-        ) {
-            return number
+    private fun enableSpeakerphoneSafely() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val speaker = audioManager.availableCommunicationDevices
+                    .firstOrNull { it.type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+                if (speaker != null) {
+                    audioManager.setCommunicationDevice(speaker)
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.isSpeakerphoneOn = true
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to turn on speakerphone", e)
         }
+    }
+
+    private fun resolveCallerDetails(rawNumber: String?, rawLabel: String?): CallerDetails {
+        val cleanLabel = rawLabel?.trim()?.takeIf { it.isNotEmpty() }
+        val candidateNumber = rawNumber?.trim()?.takeIf { it.isNotEmpty() }
+            ?: cleanLabel?.let { extractPhoneCandidate(it) }
+
+        val hasContactsPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_CONTACTS
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (candidateNumber != null) {
+            if (!hasContactsPerm) {
+                val labelIfDifferent = cleanLabel?.takeIf { extractPhoneCandidate(it) == null }
+                return CallerDetails(
+                    savedContactName = labelIfDifferent,
+                    phoneNumber = candidateNumber,
+                    isSavedInContacts = labelIfDifferent != null
+                )
+            }
+            val contactMatch = lookupByNumber(candidateNumber)
+            if (contactMatch != null) {
+                return CallerDetails(
+                    savedContactName = contactMatch.first,
+                    phoneNumber = contactMatch.second ?: candidateNumber,
+                    isSavedInContacts = true
+                )
+            }
+            val labelIfDifferent = cleanLabel?.takeIf { extractPhoneCandidate(it) == null }
+            return CallerDetails(
+                savedContactName = labelIfDifferent,
+                phoneNumber = candidateNumber,
+                isSavedInContacts = labelIfDifferent != null
+            )
+        }
+
+        // Only a display name was available (e.g., from Dialer notification) -> verify against Contacts
+        if (cleanLabel != null && hasContactsPerm) {
+            val nameMatch = lookupByName(cleanLabel)
+            if (nameMatch != null) {
+                return CallerDetails(
+                    savedContactName = nameMatch.first,
+                    phoneNumber = nameMatch.second,
+                    isSavedInContacts = true
+                )
+            }
+            return CallerDetails(savedContactName = cleanLabel, phoneNumber = null, isSavedInContacts = false)
+        }
+
+        return CallerDetails(savedContactName = cleanLabel, phoneNumber = null, isSavedInContacts = false)
+    }
+
+    private fun lookupByNumber(number: String): Pair<String, String?>? {
         return try {
             val uri = Uri.withAppendedPath(
                 ContactsContract.PhoneLookup.CONTENT_FILTER_URI,
@@ -192,42 +355,91 @@ class PriyaCallManager(
             )
             context.contentResolver.query(
                 uri,
-                arrayOf(ContactsContract.PhoneLookup.DISPLAY_NAME),
+                arrayOf(
+                    ContactsContract.PhoneLookup.DISPLAY_NAME,
+                    ContactsContract.PhoneLookup.NUMBER
+                ),
                 null,
                 null,
                 null
             )?.use { cursor ->
                 if (cursor.moveToFirst()) {
-                    cursor.getString(0)?.takeIf { it.isNotBlank() } ?: number
-                } else {
-                    number
-                }
-            } ?: number
-        } catch (_: Exception) {
-            number
+                    val name = cursor.getString(0)?.takeIf { it.isNotBlank() }
+                    val normalized = cursor.getString(1)?.takeIf { it.isNotBlank() }
+                    if (name != null) name to normalized else null
+                } else null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "PhoneLookup failed", e)
+            null
         }
     }
 
-    private fun initTts() {
-        if (tts != null) return
-        tts = TextToSpeech(context.applicationContext) { status ->
-            ttsReady = status == TextToSpeech.SUCCESS
-            if (ttsReady) {
-                val bn = Locale("bn", "BD")
-                val res = tts?.setLanguage(bn)
-                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    tts?.language = Locale.getDefault()
+    private fun lookupByName(nameQuery: String): Pair<String, String?>? {
+        return try {
+            val uri = ContactsContract.CommonDataKinds.Phone.CONTENT_URI
+            val projection = arrayOf(
+                ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                ContactsContract.CommonDataKinds.Phone.NUMBER
+            )
+            context.contentResolver.query(
+                uri,
+                projection,
+                "${ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME} LIKE ?",
+                arrayOf("%$nameQuery%"),
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val savedName = cursor.getString(0)?.takeIf { it.isNotBlank() } ?: nameQuery
+                    val phone = cursor.getString(1)?.takeIf { it.isNotBlank() }
+                    savedName to phone
+                } else null
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Contact name lookup failed", e)
+            null
+        }
+    }
+
+    private fun buildCallerSpeechText(details: CallerDetails, autoAnswer: Boolean): String {
+        val spokenNumber = details.phoneNumber?.let { formatNumberForSpeech(it) }
+        val base = when {
+            details.isSavedInContacts && !details.savedContactName.isNullOrBlank() -> {
+                if (spokenNumber != null) {
+                    "সিম কল এসেছে। আপনার ফোনে ${details.savedContactName} নামে সেভ করা আছে, নম্বর $spokenNumber।"
+                } else {
+                    "সিম কল এসেছে। আপনার ফোনে ${details.savedContactName} নামে সেভ করা আছে।"
                 }
             }
+            !details.savedContactName.isNullOrBlank() -> {
+                "সিম কল এসেছে, কলার: ${details.savedContactName}।"
+            }
+            spokenNumber != null -> {
+                "অপরিচিত নম্বর থেকে কল এসেছে, ফোনে সেভ করা নেই। নম্বর হলো $spokenNumber।"
+            }
+            else -> {
+                "ইনকামিং সিম কল এসেছে।"
+            }
         }
+        return if (autoAnswer) "$base কলটি রিসিভ করছি।" else base
     }
 
-    private fun speakCallerAnnouncement(text: String) {
-        initTts()
-        if (!ttsReady) return
-        try {
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "caller_${System.currentTimeMillis()}")
-        } catch (_: Exception) {
-        }
+    private fun extractPhoneCandidate(raw: String): String? {
+        val cleaned = raw.replace(Regex("[\\s\\-()]"), "")
+        val match = Regex("\\+?\\d{6,15}").find(cleaned)
+        return match?.value
+    }
+
+    private fun formatNumberForSpeech(number: String): String {
+        val digits = number.filter { it.isDigit() || it == '+' }
+        return digits.toCharArray().joinToString(" ")
+    }
+
+    private fun isGenericCallTitle(title: String): Boolean {
+        val lower = title.trim().lowercase()
+        return lower == "incoming call" ||
+            lower == "phone" ||
+            lower == "কল আসছে" ||
+            lower == "ইনকামিং কল"
     }
 }

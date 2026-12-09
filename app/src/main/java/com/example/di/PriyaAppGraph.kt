@@ -10,6 +10,7 @@ import com.example.automation.SmartAutomationManager
 import com.example.data.AssistantSettingsRepository
 import com.example.device.DeviceController
 import com.example.device.PriyaCallManager
+import com.example.device.PriyaSpeechAnnouncer
 import com.example.device.ReminderScheduler
 import com.example.lock.AppLockOverlayManager
 import com.example.media.MeetingRecorderManager
@@ -18,6 +19,7 @@ import com.example.security.AntiTheftManager
 import com.example.security.FocusGuardManager
 import com.example.security.IntruderCameraCapture
 import com.example.security.SosGuardianManager
+import com.example.security.VoiceBiometricEngine
 
 class PriyaAppGraph private constructor(context: Context) {
     private val appContext = context.applicationContext
@@ -29,10 +31,12 @@ class PriyaAppGraph private constructor(context: Context) {
     val settingsRepository = AssistantSettingsRepository(appContext)
     val deviceController = DeviceController(appContext)
     val reminderScheduler = ReminderScheduler(appContext)
-    val callManager = PriyaCallManager(appContext, settingsRepository)
+    val speechAnnouncer = PriyaSpeechAnnouncer(appContext)
+    val callManager = PriyaCallManager(appContext, settingsRepository, speechAnnouncer)
 
     val antiTheftManager = AntiTheftManager(appContext)
     val intruderCapture = IntruderCameraCapture(appContext, settingsRepository)
+    val voiceBiometricEngine = VoiceBiometricEngine(appContext)
     val sosGuardianManager = SosGuardianManager(
         context = appContext,
         settingsRepository = settingsRepository,
@@ -68,7 +72,8 @@ class PriyaAppGraph private constructor(context: Context) {
         context = appContext,
         settingsRepository = settingsRepository,
         toolRegistry = toolRegistry,
-        sosGuardianManager = sosGuardianManager
+        sosGuardianManager = sosGuardianManager,
+        voiceBiometricEngine = voiceBiometricEngine
     )
     val appLockOverlayManager = AppLockOverlayManager(appContext, settingsRepository)
     val floatingOrbManager = FloatingOrbManager(appContext, settingsRepository, voiceManager)

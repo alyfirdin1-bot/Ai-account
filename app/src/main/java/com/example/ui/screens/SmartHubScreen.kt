@@ -56,6 +56,7 @@ import com.example.data.SmartReminder
 import com.example.data.SmartRule
 import com.example.data.VoiceNote
 import com.example.ui.SystemPermissionsStatus
+import com.example.ui.VoiceEnrollmentUiState
 import com.example.ui.screens.hub.smartHubAiVisionSection
 import com.example.ui.screens.hub.smartHubAutomationSection
 import com.example.ui.screens.hub.smartHubFinanceSection
@@ -94,6 +95,7 @@ fun SmartHubScreen(
     lastMeetingSummary: MeetingSummaryResult?,
     antiTheftState: AntiTheftState,
     sosActiveMessage: String?,
+    voiceEnrollmentState: VoiceEnrollmentUiState,
     intruderLogs: List<IntruderLogEntry>,
     appUsageStats: List<AppUsageStat>,
     financeTransactions: List<FinanceTransaction>,
@@ -103,6 +105,12 @@ fun SmartHubScreen(
     memories: List<MemoryItem>,
     voiceNotes: List<VoiceNote>,
     reminders: List<SmartReminder>,
+    onToggleOwnerVoiceLock: (Boolean) -> Unit,
+    onToggleAntiNoiseStrict: (Boolean) -> Unit,
+    onSetVoiceMatchThreshold: (Int) -> Unit,
+    onRecordVoiceSample: () -> Unit,
+    onTestOwnerVoiceMatch: () -> Unit,
+    onClearVoiceprint: () -> Unit,
     onToggleFloatingOrb: (Boolean) -> Unit,
     onOpenOverlaySettings: () -> Unit,
     onTranslateCurrentScreen: () -> Unit,
@@ -274,10 +282,17 @@ fun SmartHubScreen(
             HubSection.SECURITY -> smartHubSecuritySection(
                 settings = settings,
                 permissions = permissions,
+                voiceEnrollmentState = voiceEnrollmentState,
                 antiTheftState = antiTheftState,
                 sosActiveMessage = sosActiveMessage,
                 intruderLogs = intruderLogs,
                 appUsageStats = appUsageStats,
+                onToggleOwnerVoiceLock = onToggleOwnerVoiceLock,
+                onToggleAntiNoiseStrict = onToggleAntiNoiseStrict,
+                onSetVoiceMatchThreshold = onSetVoiceMatchThreshold,
+                onRecordVoiceSample = onRecordVoiceSample,
+                onTestOwnerVoiceMatch = onTestOwnerVoiceMatch,
+                onClearVoiceprint = onClearVoiceprint,
                 onUpdateSosConfig = onUpdateSosConfig,
                 onTriggerSosNow = onTriggerSosNow,
                 onStopSosAlert = onStopSosAlert,

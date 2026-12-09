@@ -2,6 +2,7 @@ package com.example
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.role.RoleManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -141,6 +142,8 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
     val lastMeetingSummary by viewModel.lastMeetingSummary.collectAsStateWithLifecycle()
     val antiTheftState by viewModel.antiTheftState.collectAsStateWithLifecycle()
     val sosActiveMessage by viewModel.sosActiveMessage.collectAsStateWithLifecycle()
+    val voiceGateStatus by viewModel.voiceGateStatus.collectAsStateWithLifecycle()
+    val voiceEnrollmentState by viewModel.voiceEnrollmentState.collectAsStateWithLifecycle()
     val appUsageStats by viewModel.appUsageStats.collectAsStateWithLifecycle()
     val currentWifiSsid by viewModel.currentWifiSsid.collectAsStateWithLifecycle()
     val incomingCallerLabel by viewModel.incomingCallerLabel.collectAsStateWithLifecycle()
@@ -214,6 +217,21 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
     ) {
         hasLocationPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         viewModel.refreshWellbeingAndAutomation()
+    }
+
+    val callScreeningRoleLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        viewModel.onCallPermissionsGranted()
+    }
+
+    val requestCallScreeningRole = {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val roleManager = context.getSystemService(RoleManager::class.java)
+            if (roleManager != null && roleManager.isRoleAvailable(RoleManager.ROLE_CALL_SCREENING) && !roleManager.isRoleHeld(RoleManager.ROLE_CALL_SCREENING)) {
+                callScreeningRoleLauncher.launch(roleManager.createRequestRoleIntent(RoleManager.ROLE_CALL_SCREENING))
+            }
+        }
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -412,6 +430,7 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                     PriyaTab.VOICE -> VoiceScreen(
                         settings = settings,
                         liveState = liveState,
+                        voiceGateStatus = voiceGateStatus,
                         conversations = conversations,
                         wakeWordServiceRunning = wakeWordServiceRunning,
                         wakeWordListening = wakeWordListening,
@@ -422,6 +441,7 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onSendTextCommand = { viewModel.sendTextCommand(it) },
                         onClearConversations = { viewModel.clearConversations() },
                         onOpenSettings = { currentTab = PriyaTab.SETTINGS },
+                        onOpenVoiceLockSetup = { currentTab = PriyaTab.HUB },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -442,6 +462,7 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         lastMeetingSummary = lastMeetingSummary,
                         antiTheftState = antiTheftState,
                         sosActiveMessage = sosActiveMessage,
+                        voiceEnrollmentState = voiceEnrollmentState,
                         intruderLogs = intruderLogs,
                         appUsageStats = appUsageStats,
                         financeTransactions = financeTransactions,
@@ -451,6 +472,12 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         memories = memories,
                         voiceNotes = voiceNotes,
                         reminders = reminders,
+                        onToggleOwnerVoiceLock = { viewModel.setOwnerVoiceLockEnabled(it) },
+                        onToggleAntiNoiseStrict = { viewModel.setAntiNoiseStrictMode(it) },
+                        onSetVoiceMatchThreshold = { viewModel.setVoiceMatchThreshold(it) },
+                        onRecordVoiceSample = { viewModel.recordNextVoiceprintSample() },
+                        onTestOwnerVoiceMatch = { viewModel.testOwnerVoiceMatch() },
+                        onClearVoiceprint = { viewModel.clearOwnerVoiceprint() },
                         onToggleFloatingOrb = { viewModel.setFloatingOrbEnabled(it) },
                         onOpenOverlaySettings = openOverlaySettings,
                         onTranslateCurrentScreen = { viewModel.translateCurrentScreen() },
@@ -510,6 +537,8 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onOpenNotificationSettings = openNotificationAccess,
                         onToggleWhatsAppAutoReply = { viewModel.setAutoReplyWhatsApp(it) },
                         onToggleMessengerAutoReply = { viewModel.setAutoReplyMessenger(it) },
+                        onToggleAutoSpeakMessages = { viewModel.setAutoSpeakIncomingMessages(it) },
+                        onTestSpeechReadout = { viewModel.testIncomingMessageSpeech() },
                         onSaveAutoReplyInstruction = { viewModel.setAutoReplyInstruction(it) },
                         onSendAiReply = { viewModel.sendAiDraftedReply(it) },
                         onSendManualReply = { id, body -> viewModel.sendManualReply(id, body) },
@@ -547,6 +576,13 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onStopBgService = { viewModel.stopBackgroundService() },
                         onToggleFloatingOrb = { viewModel.setFloatingOrbEnabled(it) },
                         onToggleCallerIdAnnounce = { viewModel.setCallerIdAnnounceEnabled(it) },
+                        onToggleAutoAnswerCalls = { viewModel.setAutoAnswerCallsEnabled(it) },
+                        onSetAutoAnswerDelay = { viewModel.setAutoAnswerDelaySeconds(it) },
+                        onToggleAutoAnswerSpeaker = { viewModel.setAutoAnswerSpeakerOn(it) },
+                        onRequestCallScreeningRole = requestCallScreeningRole,
+                        onToggleOwnerVoiceLock = { viewModel.setOwnerVoiceLockEnabled(it) },
+                        onToggleAntiNoiseStrict = { viewModel.setAntiNoiseStrictMode(it) },
+                        onOpenVoiceLockHub = { currentTab = PriyaTab.HUB },
                         onRequestMicAndNotifPermissions = requestMicAndNotif,
                         onRequestCallContactsPermissions = requestCallContacts,
                         onRequestLocationPermissions = requestLocationPerms,

@@ -35,8 +35,10 @@ import com.example.data.MeetingSummaryResult
 import com.example.data.MemoryItem
 import com.example.data.SmartReminder
 import com.example.data.SmartRule
+import com.example.data.VoiceGateStatus
 import com.example.data.VoiceNote
 import com.example.di.PriyaAppGraph
+import com.example.security.VoiceprintSample
 import com.example.service.PriyaAccessibilityService
 import com.example.service.PriyaNotificationListenerService
 import com.example.service.PriyaVoiceForegroundService
@@ -46,6 +48,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
 
@@ -55,6 +58,15 @@ data class SystemPermissionsStatus(
     val overlayGranted: Boolean = false,
     val batteryUnrestricted: Boolean = false,
     val usageStatsGranted: Boolean = false
+)
+
+data class VoiceEnrollmentUiState(
+    val isEnrolling: Boolean = false,
+    val isTesting: Boolean = false,
+    val completedSamples: Int = 0,
+    val targetSamples: Int = 3,
+    val progress: Float = 0f,
+    val lastTestResultBn: String? = null
 )
 
 class PriyaViewModel(application: Application) : AndroidViewModel(application) {
@@ -99,10 +111,15 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     val antiTheftState: StateFlow<AntiTheftState> = AppStateBus.antiTheftState
     val incomingCallerLabel: StateFlow<String?> = AppStateBus.incomingCallerLabel
     val sosActiveMessage: StateFlow<String?> = AppStateBus.sosActiveMessage
+    val voiceGateStatus: StateFlow<VoiceGateStatus> = AppStateBus.voiceGateStatus
     val isTextBusy: StateFlow<Boolean> = graph.voiceManager.isTextBusy
     val imageGenState: StateFlow<ImageGenUiState> = graph.imageGenerator.uiState
     val isRecordingMeeting: StateFlow<Boolean> = graph.meetingRecorderManager.isRecording
     val meetingElapsedSeconds: StateFlow<Int> = graph.meetingRecorderManager.elapsedSeconds
+
+    private val _voiceEnrollmentState = MutableStateFlow(VoiceEnrollmentUiState())
+    val voiceEnrollmentState: StateFlow<VoiceEnrollmentUiState> = _voiceEnrollmentState.asStateFlow()
+    private val draftVoiceSamples = mutableListOf<VoiceprintSample>()
 
     private val _isVisionBusy = MutableStateFlow(false)
     val isVisionBusy: StateFlow<Boolean> = _isVisionBusy.asStateFlow()
@@ -247,6 +264,30 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             graph.settingsRepository.setCallerIdAnnounceEnabled(enabled)
             if (enabled) graph.callManager.startListening()
+        }
+    }
+
+    fun setAutoAnswerCallsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            graph.settingsRepository.setAutoAnswerCallsEnabled(enabled)
+            if (enabled) graph.callManager.startListening()
+            _statusBanner.value = if (enabled) {
+                "সিম কল অটো-রিসিভ চালু হয়েছে: কলারের সেভ করা নাম বলে কল ধরবে।"
+            } else {
+                "সিম কল অটো-রিসিভ বন্ধ করা হয়েছে।"
+            }
+        }
+    }
+
+    fun setAutoAnswerDelaySeconds(seconds: Int) {
+        viewModelScope.launch {
+            graph.settingsRepository.setAutoAnswerDelaySeconds(seconds)
+        }
+    }
+
+    fun setAutoAnswerSpeakerOn(enabled: Boolean) {
+        viewModelScope.launch {
+            graph.settingsRepository.setAutoAnswerSpeakerOn(enabled)
         }
     }
 
@@ -469,6 +510,118 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     fun triggerSosNow() = graph.sosGuardianManager.triggerEmergencySos("ম্যানুয়াল SOS বাটন")
     fun stopSosAlert() = graph.sosGuardianManager.clearSosBanner()
 
+    fun setOwnerVoiceLockEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled && settings.value.ownerVoiceprint == null) {
+                _statusBanner.value = "প্রথমে আপনার কণ্ঠের ৩টি স্যাম্পল রেকর্ড করে ভয়েসপ্রিন্ট তৈরি করুন।"
+                return@launch
+            }
+            graph.settingsRepository.setOwnerVoiceLockEnabled(enabled)
+            _statusBanner.value = if (enabled) {
+                "ভয়েস লক চালু: এখন শুধু আপনার কণ্ঠেই প্রিয়া উত্তর দেবে।"
+            } else {
+                "মালিকের ভয়েস লক বন্ধ করা হয়েছে।"
+            }
+        }
+    }
+
+    fun setAntiNoiseStrictMode(enabled: Boolean) {
+        viewModelScope.launch {
+            graph.settingsRepository.setAntiNoiseStrictMode(enabled)
+            _statusBanner.value = if (enabled) "কঠোর অ্যান্টি-নয়েজ ফিল্টার চালু হয়েছে।" else "সাধারণ নয়েজ ফিল্টার সেট হয়েছে।"
+        }
+    }
+
+    fun setVoiceMatchThreshold(percent: Int) {
+        viewModelScope.launch {
+            graph.settingsRepository.setVoiceMatchThresholdPercent(percent)
+        }
+    }
+
+    fun recordNextVoiceprintSample() {
+        if (_voiceEnrollmentState.value.isEnrolling || _voiceEnrollmentState.value.isTesting) return
+        viewModelScope.launch {
+            _voiceEnrollmentState.update { it.copy(isEnrolling = true, progress = 0f, lastTestResultBn = null) }
+            val result = graph.voiceBiometricEngine.enrollSampleFromMic(durationMs = 2600L) { p ->
+                _voiceEnrollmentState.update { it.copy(progress = p) }
+            }
+            result.onSuccess { sample ->
+                draftVoiceSamples.add(sample)
+                val count = draftVoiceSamples.size
+                if (count >= 3) {
+                    val profile = graph.voiceBiometricEngine.mergeEnrolledSamples(draftVoiceSamples)
+                    graph.settingsRepository.saveOwnerVoiceprint(profile, autoEnableLock = true)
+                    draftVoiceSamples.clear()
+                    _voiceEnrollmentState.value = VoiceEnrollmentUiState(
+                        completedSamples = 0,
+                        lastTestResultBn = "ভয়েসপ্রিন্ট সম্পন্ন! পিচ ${profile.baselinePitchHz.toInt()} Hz সেভ হয়েছে।"
+                    )
+                    _statusBanner.value = "ভয়েসপ্রিন্ট সেভ হয়েছে — এখন শুধু আপনার কণ্ঠেই প্রিয়া কাজ করবে!"
+                } else {
+                    _voiceEnrollmentState.update {
+                        it.copy(
+                            isEnrolling = false,
+                            completedSamples = count,
+                            progress = 0f,
+                            lastTestResultBn = "স্যাম্পল $count/৩ সফলভাবে নেওয়া হয়েছে ✓"
+                        )
+                    }
+                }
+            }.onFailure { err ->
+                _voiceEnrollmentState.update {
+                    it.copy(
+                        isEnrolling = false,
+                        progress = 0f,
+                        lastTestResultBn = err.message ?: "স্যাম্পল রেকর্ড করা যায়নি।"
+                    )
+                }
+                _statusBanner.value = err.message ?: "পরিষ্কার কণ্ঠ পাওয়া যায়নি। আবার বলুন।"
+            }
+        }
+    }
+
+    fun testOwnerVoiceMatch() {
+        val profile = settings.value.ownerVoiceprint
+        if (profile == null) {
+            _statusBanner.value = "আগে ৩টি কণ্ঠ স্যাম্পল রেকর্ড করুন।"
+            return
+        }
+        if (_voiceEnrollmentState.value.isEnrolling || _voiceEnrollmentState.value.isTesting) return
+        viewModelScope.launch {
+            _voiceEnrollmentState.update { it.copy(isTesting = true, progress = 0f, lastTestResultBn = null) }
+            val result = graph.voiceBiometricEngine.enrollSampleFromMic(durationMs = 2100L) { p ->
+                _voiceEnrollmentState.update { it.copy(progress = p) }
+            }
+            result.onSuccess { sample ->
+                val decision = graph.voiceBiometricEngine.verifySampleAgainstProfile(
+                    sample = sample,
+                    profile = profile,
+                    thresholdPercent = settings.value.voiceMatchThresholdPercent
+                )
+                _voiceEnrollmentState.update {
+                    it.copy(
+                        isTesting = false,
+                        progress = 0f,
+                        lastTestResultBn = "${decision.statusBn} (লিমিট: ${settings.value.voiceMatchThresholdPercent}%)"
+                    )
+                }
+            }.onFailure { err ->
+                _voiceEnrollmentState.update {
+                    it.copy(isTesting = false, progress = 0f, lastTestResultBn = err.message ?: "টেস্ট ব্যর্থ হয়েছে।")
+                }
+            }
+        }
+    }
+
+    fun clearOwnerVoiceprint() {
+        draftVoiceSamples.clear()
+        viewModelScope.launch {
+            graph.settingsRepository.clearOwnerVoiceprint()
+            _voiceEnrollmentState.value = VoiceEnrollmentUiState()
+            _statusBanner.value = "ভয়েসপ্রিন্ট মুছে ফেলা হয়েছে।"
+        }
+    }
+
     fun startFocusSession(minutes: Int) {
         viewModelScope.launch(Dispatchers.IO) {
             val cur = settings.value.focusBlockedPackages
@@ -618,6 +771,10 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAutoReplyWhatsApp(enabled: Boolean) { viewModelScope.launch { graph.settingsRepository.setAutoReplyWhatsApp(enabled) } }
     fun setAutoReplyMessenger(enabled: Boolean) { viewModelScope.launch { graph.settingsRepository.setAutoReplyMessenger(enabled) } }
+    fun setAutoSpeakIncomingMessages(enabled: Boolean) { viewModelScope.launch { graph.settingsRepository.setAutoSpeakIncomingMessages(enabled) } }
+    fun testIncomingMessageSpeech() {
+        graph.speechAnnouncer.speak("হোয়াটসঅ্যাপে করিম মেসেজ দিয়েছে: কেমন আছো? অটো রিপ্লাই পাঠানো হয়েছে: আলহামদুলিল্লাহ, ভালো আছি।", flushCurrent = true)
+    }
     fun setAutoReplyInstruction(instruction: String) {
         viewModelScope.launch {
             graph.settingsRepository.setAutoReplyInstruction(instruction)

@@ -33,8 +33,11 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonChecked
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -87,6 +90,13 @@ fun SettingsScreen(
     onStopBgService: () -> Unit,
     onToggleFloatingOrb: (Boolean) -> Unit,
     onToggleCallerIdAnnounce: (Boolean) -> Unit,
+    onToggleAutoAnswerCalls: (Boolean) -> Unit,
+    onSetAutoAnswerDelay: (Int) -> Unit,
+    onToggleAutoAnswerSpeaker: (Boolean) -> Unit,
+    onRequestCallScreeningRole: () -> Unit,
+    onToggleOwnerVoiceLock: (Boolean) -> Unit,
+    onToggleAntiNoiseStrict: (Boolean) -> Unit,
+    onOpenVoiceLockHub: () -> Unit,
     onRequestMicAndNotifPermissions: () -> Unit,
     onRequestCallContactsPermissions: () -> Unit,
     onRequestLocationPermissions: () -> Unit,
@@ -400,6 +410,153 @@ fun SettingsScreen(
                             colors = SwitchDefaults.colors(checkedTrackColor = PriyaTeal),
                             modifier = Modifier.testTag("settings_caller_id_switch")
                         )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "সিম কল অটো-রিসিভ (নাম বলে কল ধরবে)",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "ফোনে সেভ করা নাম ও নম্বর বলে স্বয়ংক্রিয়ভাবে কল ধরবে",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = settings.autoAnswerCallsEnabled,
+                            onCheckedChange = onToggleAutoAnswerCalls,
+                            colors = SwitchDefaults.colors(checkedTrackColor = PriyaEmerald),
+                            modifier = Modifier.testTag("settings_auto_answer_calls_switch")
+                        )
+                    }
+
+                    if (settings.autoAnswerCallsEnabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "কল ধরার সময়:",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                            listOf(2 to "২ সে.", 3 to "৩ সে.", 5 to "৫ সে.").forEach { (sec, label) ->
+                                FilterChip(
+                                    selected = settings.autoAnswerDelaySeconds == sec,
+                                    onClick = { onSetAutoAnswerDelay(sec) },
+                                    label = { Text(label) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = PriyaTeal,
+                                        selectedLabelColor = MidnightVoid,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "কল ধরার পর স্পিকারফোন চালু রাখুন",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(
+                                checked = settings.autoAnswerSpeakerOn,
+                                onCheckedChange = onToggleAutoAnswerSpeaker,
+                                colors = SwitchDefaults.colors(checkedTrackColor = PriyaTeal),
+                                modifier = Modifier.testTag("settings_auto_answer_speaker_switch")
+                            )
+                        }
+                    }
+
+                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                        OutlinedButton(
+                            onClick = onRequestCallScreeningRole,
+                            modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
+                        ) {
+                            Text("Caller ID রোল সেট করুন (সঠিক নম্বর পড়ার জন্য)", color = PriyaAmber)
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VerifiedUser,
+                                contentDescription = null,
+                                tint = PriyaEmerald
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "মালিকের ভয়েস লক (Voice ID)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = if (settings.ownerVoiceprint != null) "শুধু আপনার কণ্ঠে উত্তর দেবে" else "স্মার্ট হাব থেকে কণ্ঠ এনরোল করুন",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = settings.ownerVoiceLockEnabled,
+                            onCheckedChange = onToggleOwnerVoiceLock,
+                            colors = SwitchDefaults.colors(checkedTrackColor = PriyaEmerald),
+                            modifier = Modifier.testTag("settings_owner_voice_lock_switch")
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "কঠোর ব্যাকগ্রাউন্ড নয়েজ ফিল্টার",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "ফ্যান, টিভি বা বাইরের কোলাহল ব্লক করবে",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary
+                            )
+                        }
+                        Switch(
+                            checked = settings.antiNoiseStrictMode,
+                            onCheckedChange = onToggleAntiNoiseStrict,
+                            colors = SwitchDefaults.colors(checkedTrackColor = PriyaTeal),
+                            modifier = Modifier.testTag("settings_anti_noise_switch")
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenVoiceLockHub,
+                        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
+                    ) {
+                        Text("স্মার্ট হাবে ভয়েসপ্রিন্ট এনরোল ও টেস্ট করুন", color = PriyaTeal)
                     }
                 }
             }

@@ -51,6 +51,7 @@ class PriyaVoiceForegroundService : Service() {
     private var wakeWordEnabled = true
     private var customWakePhrase = "হ্যালো প্রিয়া"
     private var isPausedForLiveSession = false
+    private var ownerVoiceLockReady = false
 
     override fun onCreate() {
         super.onCreate()
@@ -67,6 +68,7 @@ class PriyaVoiceForegroundService : Service() {
             graph.settingsRepository.settingsFlow.collectLatest { settings ->
                 wakeWordEnabled = settings.wakeWordEnabled
                 customWakePhrase = settings.wakeWordPhrase
+                ownerVoiceLockReady = settings.ownerVoiceLockEnabled && settings.ownerVoiceprint != null
                 if (!wakeWordEnabled) {
                     stopWakeWordRecognizer()
                     AppStateBus.setWakeWordListening(false)
@@ -276,14 +278,17 @@ class PriyaVoiceForegroundService : Service() {
         stopWakeWordRecognizer()
         AppStateBus.setWakeWordListening(false)
         AppStateBus.emitWakeWordDetected(heardPhrase)
-        playChime()
-        launchLiveSessionFromService()
+        if (!ownerVoiceLockReady) {
+            playChime()
+        }
+        launchLiveSessionFromService(silentVerify = ownerVoiceLockReady)
     }
 
-    private fun launchLiveSessionFromService() {
+    private fun launchLiveSessionFromService(silentVerify: Boolean = false) {
         val graph = PriyaAppGraph.get(applicationContext)
         graph.voiceManager.startLiveVoiceSession(
-            initialPrompt = "ইউজার তোমাকে ওয়েক ওয়ার্ড দিয়ে ডেকেছে। মিষ্টি করে ছোট্ট একটি অভিবাদন জানিয়ে জিজ্ঞাসা করো কীভাবে সাহায্য করতে পারো।",
+            initialPrompt = if (silentVerify) null else "ইউজার তোমাকে ওয়েক ওয়ার্ড দিয়ে ডেকেছে। মিষ্টি করে ছোট্ট একটি অভিবাদন জানিয়ে জিজ্ঞাসা করো কীভাবে সাহায্য করতে পারো।",
+            silentWaitForOwner = silentVerify,
             onSessionEnded = {
                 isPausedForLiveSession = false
                 if (!isDestroyed && wakeWordEnabled) {

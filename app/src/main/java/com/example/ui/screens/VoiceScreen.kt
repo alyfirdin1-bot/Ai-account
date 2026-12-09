@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Icon
@@ -79,11 +80,13 @@ import com.example.data.AssistantSettings
 import com.example.data.ConversationEntry
 import com.example.data.LiveVoiceState
 import com.example.data.MessageRole
+import com.example.data.VoiceGateStatus
 import com.example.ui.theme.MidnightCard
 import com.example.ui.theme.MidnightOutline
 import com.example.ui.theme.MidnightSurfaceVariant
 import com.example.ui.theme.MidnightVoid
 import com.example.ui.theme.PriyaAmber
+import com.example.ui.theme.PriyaEmerald
 import com.example.ui.theme.PriyaRose
 import com.example.ui.theme.PriyaSky
 import com.example.ui.theme.PriyaTeal
@@ -95,6 +98,7 @@ import com.example.ui.theme.TextSecondary
 fun VoiceScreen(
     settings: AssistantSettings,
     liveState: LiveVoiceState,
+    voiceGateStatus: VoiceGateStatus,
     conversations: List<ConversationEntry>,
     wakeWordServiceRunning: Boolean,
     wakeWordListening: Boolean,
@@ -105,6 +109,7 @@ fun VoiceScreen(
     onSendTextCommand: (String) -> Unit,
     onClearConversations: () -> Unit,
     onOpenSettings: () -> Unit,
+    onOpenVoiceLockSetup: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -175,6 +180,36 @@ fun VoiceScreen(
 
                 Surface(
                     shape = RoundedCornerShape(20.dp),
+                    color = if (settings.ownerVoiceLockEnabled && settings.ownerVoiceprint != null) {
+                        PriyaEmerald.copy(alpha = 0.16f)
+                    } else {
+                        MidnightSurfaceVariant
+                    },
+                    modifier = Modifier
+                        .clickable { onOpenVoiceLockSetup() }
+                        .testTag("voice_lock_badge_chip")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.VerifiedUser,
+                            contentDescription = "ভয়েস লক স্ট্যাটাস",
+                            tint = if (settings.ownerVoiceLockEnabled && settings.ownerVoiceprint != null) PriyaEmerald else TextSecondary,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (settings.ownerVoiceLockEnabled && settings.ownerVoiceprint != null) "ভয়েস লক" else "সেট লক",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (settings.ownerVoiceLockEnabled && settings.ownerVoiceprint != null) PriyaEmerald else TextSecondary
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
                     color = if (wakeWordListening) PriyaTealDeep.copy(alpha = 0.35f) else MidnightSurfaceVariant
                 ) {
                     Row(
@@ -211,7 +246,9 @@ fun VoiceScreen(
 
             // Hero Acoustic Orb Card
             LiveVoiceHeroCard(
+                settings = settings,
                 liveState = liveState,
+                voiceGateStatus = voiceGateStatus,
                 hasMicPermission = hasMicPermission,
                 onOrbClick = {
                     if (!hasMicPermission) onRequestMicPermission() else onToggleLiveVoice()
@@ -371,7 +408,9 @@ fun VoiceScreen(
 
 @Composable
 private fun LiveVoiceHeroCard(
+    settings: AssistantSettings,
     liveState: LiveVoiceState,
+    voiceGateStatus: VoiceGateStatus,
     hasMicPermission: Boolean,
     onOrbClick: () -> Unit
 ) {
@@ -495,10 +534,31 @@ private fun LiveVoiceHeroCard(
             )
 
             AnimatedVisibility(visible = isLive) {
+                val lockActive = settings.ownerVoiceLockEnabled && settings.ownerVoiceprint != null
+                val gateText = when {
+                    lockActive && voiceGateStatus.isOwnerMatched ->
+                        "✓ আপনার কণ্ঠ ম্যাচ (${voiceGateStatus.similarityPercent}%)"
+                    voiceGateStatus.isNoiseBlocked ->
+                        "⊘ ব্যাকগ্রাউন্ড নয়েজ ফিল্টার হয়েছে"
+                    lockActive && voiceGateStatus.similarityPercent > 0 ->
+                        "⊘ অন্য কণ্ঠ ব্লক করা হয়েছে (${voiceGateStatus.similarityPercent}%)"
+                    lockActive ->
+                        "ভয়েস লক চালু • শুধু আপনার কথায় উত্তর দেবে"
+                    settings.antiNoiseStrictMode ->
+                        "অ্যান্টি-নয়েজ ও Barge-in সক্রিয়"
+                    else ->
+                        "Barge-in সক্রিয় • যেকোনো সময় মাঝখানে কথা বলুন"
+                }
+                val gateColor = when {
+                    lockActive && voiceGateStatus.isOwnerMatched -> PriyaEmerald
+                    voiceGateStatus.isNoiseBlocked -> PriyaAmber
+                    lockActive && voiceGateStatus.similarityPercent > 0 -> PriyaRose
+                    else -> PriyaTeal
+                }
                 Text(
-                    text = "Barge-in সক্রিয় • যেকোনো সময় মাঝখানে কথা বলুন",
+                    text = gateText,
                     style = MaterialTheme.typography.labelMedium,
-                    color = PriyaTeal,
+                    color = gateColor,
                     modifier = Modifier.padding(top = 4.dp)
                 )
             }

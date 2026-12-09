@@ -203,18 +203,39 @@ data class AntiTheftState(
     val triggerReasonBn: String? = null
 )
 
+data class OwnerVoiceprintProfile(
+    val featureVector: List<Float>,
+    val baselinePitchHz: Float,
+    val sampleCount: Int,
+    val updatedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class VoiceGateStatus(
+    val sessionActive: Boolean = false,
+    val voiceLockEnabled: Boolean = false,
+    val hasProfile: Boolean = false,
+    val similarityPercent: Int = 0,
+    val isOwnerMatched: Boolean = false,
+    val isNoiseBlocked: Boolean = false,
+    val statusBn: String = "ভয়েস লক প্রস্তুত"
+)
+
 data class AssistantSettings(
     val voice: AssistantVoice = AssistantVoice.AOEDE,
     val wakeWordEnabled: Boolean = true,
     val wakeWordPhrase: String = "হ্যালো প্রিয়া",
-    val autoReplyWhatsApp: Boolean = false,
-    val autoReplyMessenger: Boolean = false,
+    val autoReplyWhatsApp: Boolean = true,
+    val autoReplyMessenger: Boolean = true,
+    val autoSpeakIncomingMessages: Boolean = true,
     val autoReplyInstruction: String = "ভদ্র, স্বাভাবিক ও সংক্ষিপ্ত বাংলায় উত্তর দাও",
     val appLockEnabled: Boolean = true,
     val appLockPin: String = "1234",
     val lockedPackages: Set<String> = emptySet(),
     val floatingOrbEnabled: Boolean = false,
     val callerIdAnnounceEnabled: Boolean = true,
+    val autoAnswerCallsEnabled: Boolean = true,
+    val autoAnswerDelaySeconds: Int = 3,
+    val autoAnswerSpeakerOn: Boolean = false,
     val intruderSelfieEnabled: Boolean = true,
     val sosEnabled: Boolean = true,
     val sosSecretPhrase: String = "বাঁচাও প্রিয়া",
@@ -223,5 +244,9 @@ data class AssistantSettings(
     val focusModeEnabled: Boolean = false,
     val focusEndTimeMillis: Long = 0L,
     val focusBlockedPackages: Set<String> = emptySet(),
-    val financeAutoTrackEnabled: Boolean = true
+    val financeAutoTrackEnabled: Boolean = true,
+    val ownerVoiceLockEnabled: Boolean = false,
+    val voiceMatchThresholdPercent: Int = 78,
+    val antiNoiseStrictMode: Boolean = true,
+    val ownerVoiceprint: OwnerVoiceprintProfile? = null
 )

@@ -67,6 +67,9 @@ object AppStateBus {
     private val _sosActiveMessage = MutableStateFlow<String?>(null)
     val sosActiveMessage: StateFlow<String?> = _sosActiveMessage.asStateFlow()
 
+    private val _voiceGateStatus = MutableStateFlow(VoiceGateStatus())
+    val voiceGateStatus: StateFlow<VoiceGateStatus> = _voiceGateStatus.asStateFlow()
+
     private val _wakeWordEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val wakeWordEvents: SharedFlow<String> = _wakeWordEvents.asSharedFlow()
 
@@ -256,5 +259,9 @@ object AppStateBus {
 
     fun setSosActiveMessage(msg: String?) {
         _sosActiveMessage.value = msg
+    }
+
+    fun updateVoiceGateStatus(status: VoiceGateStatus) {
+        _voiceGateStatus.value = status
     }
 }

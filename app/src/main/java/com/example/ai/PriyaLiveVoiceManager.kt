@@ -6,19 +6,30 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioTrack
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.data.AppStateBus
+import com.example.data.AssistantSettings
 import com.example.data.AssistantSettingsRepository
 import com.example.data.AssistantVoice
 import com.example.data.LiveVoiceState
 import com.example.data.MessageRole
+import com.example.data.VoiceGateStatus
 import com.example.security.SosGuardianManager
+import com.example.security.VoiceBiometricEngine
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.AudioTranscriptionConfig
 import com.google.firebase.ai.type.Content
+import com.google.firebase.ai.type.InlineData
+import com.google.firebase.ai.type.InlineDataPart
+import com.google.firebase.ai.type.LiveServerContent
+import com.google.firebase.ai.type.LiveServerGoAway
+import com.google.firebase.ai.type.LiveServerToolCall
 import com.google.firebase.ai.type.LiveSession
 import com.google.firebase.ai.type.PublicPreviewAPI
 import com.google.firebase.ai.type.QuotaExceededException
@@ -37,15 +48,21 @@ import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.math.max
 
 private const val TAG = "PriyaLiveVoice"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
@@ -71,15 +88,29 @@ class PriyaLiveVoiceManager(
     private val context: Context,
     private val settingsRepository: AssistantSettingsRepository,
     val toolRegistry: AssistantToolRegistry,
-    private val sosGuardianManager: SosGuardianManager? = null
+    private val sosGuardianManager: SosGuardianManager? = null,
+    private val voiceBiometricEngine: VoiceBiometricEngine? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var activeLiveSession: LiveSession? = null
+    private var liveSessionJob: Job? = null
+    private val isCustomAudioActive = AtomicBoolean(false)
     private val chatHistory = mutableListOf<Content>()
+
+    @Volatile
+    private var cachedSettings: AssistantSettings = AssistantSettings()
 
     private val _isTextBusy = MutableStateFlow(false)
     val isTextBusy: StateFlow<Boolean> = _isTextBusy.asStateFlow()
+
+    init {
+        scope.launch {
+            settingsRepository.settingsFlow.collect { latest ->
+                cachedSettings = latest
+            }
+        }
+    }
 
     private fun buildSystemPrompt(memories: List<String>): Content {
         val memorySection = if (memories.isEmpty()) {
@@ -189,6 +220,7 @@ class PriyaLiveVoiceManager(
     fun startLiveVoiceSession(
         voiceOverride: AssistantVoice? = null,
         initialPrompt: String? = null,
+        silentWaitForOwner: Boolean = false,
         onSessionEnded: (() -> Unit)? = null
     ) {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO)
@@ -200,14 +232,16 @@ class PriyaLiveVoiceManager(
             return
         }
 
-        if (activeLiveSession?.isAudioConversationActive() == true) {
+        if (isCustomAudioActive.get() || activeLiveSession?.isAudioConversationActive() == true) {
             return
         }
 
-        scope.launch {
+        liveSessionJob?.cancel()
+        liveSessionJob = scope.launch {
             AppStateBus.updateLiveState(LiveVoiceState.Connecting)
             try {
                 val settings = settingsRepository.getCurrentSettings()
+                cachedSettings = settings
                 val memories = settingsRepository.getCurrentMemories().map { it.fact }
                 val chosenVoice = voiceOverride ?: settings.voice
 
@@ -222,44 +256,57 @@ class PriyaLiveVoiceManager(
                 activeLiveSession = session
                 AppStateBus.updateLiveState(LiveVoiceState.Listening)
 
-                if (!initialPrompt.isNullOrBlank()) {
-                    session.send(initialPrompt)
-                }
+                val useBiometricAudioGate = voiceBiometricEngine != null &&
+                    (settings.antiNoiseStrictMode ||
+                        (settings.ownerVoiceLockEnabled && settings.ownerVoiceprint != null))
 
-                val audioConfig = liveAudioConversationConfig {
-                    enableInterruptions = true
-                    functionCallHandler = { call ->
-                        AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool(call.name))
-                        val response = toolRegistry.executeSync(call)
-                        AppStateBus.updateLiveState(LiveVoiceState.Speaking)
-                        response
+                if (useBiometricAudioGate && voiceBiometricEngine != null) {
+                    if (!initialPrompt.isNullOrBlank() && !silentWaitForOwner) {
+                        session.send(initialPrompt)
                     }
-                    transcriptHandler = { inputTranscript, outputTranscript ->
-                        val userText = inputTranscript?.text.orEmpty()
-                        if (userText.isNotBlank()) {
-                            AppStateBus.setLastHeardTranscript(userText)
-                            AppStateBus.appendConversation(MessageRole.USER, userText)
-                            AppStateBus.updateLiveState(LiveVoiceState.Listening)
-                            if (sosGuardianManager != null) {
-                                scope.launch {
-                                    if (sosGuardianManager.matchesSecretSosPhrase(userText)) {
-                                        sosGuardianManager.triggerEmergencySos("লাইভ ভয়েস সিক্রেট SOS")
+                    runBiometricGatedAudioSession(
+                        session = session,
+                        biometrics = voiceBiometricEngine,
+                        silentWaitForOwner = silentWaitForOwner
+                    )
+                } else {
+                    if (!initialPrompt.isNullOrBlank()) {
+                        session.send(initialPrompt)
+                    }
+                    val audioConfig = liveAudioConversationConfig {
+                        enableInterruptions = true
+                        functionCallHandler = { call ->
+                            AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool(call.name))
+                            val response = toolRegistry.executeSync(call)
+                            AppStateBus.updateLiveState(LiveVoiceState.Speaking)
+                            response
+                        }
+                        transcriptHandler = { inputTranscript, outputTranscript ->
+                            val userText = inputTranscript?.text.orEmpty()
+                            if (userText.isNotBlank()) {
+                                AppStateBus.setLastHeardTranscript(userText)
+                                AppStateBus.appendConversation(MessageRole.USER, userText)
+                                AppStateBus.updateLiveState(LiveVoiceState.Listening)
+                                if (sosGuardianManager != null) {
+                                    scope.launch {
+                                        if (sosGuardianManager.matchesSecretSosPhrase(userText)) {
+                                            sosGuardianManager.triggerEmergencySos("লাইভ ভয়েস সিক্রেট SOS")
+                                        }
                                     }
                                 }
                             }
+                            val modelText = outputTranscript?.text.orEmpty()
+                            if (modelText.isNotBlank()) {
+                                AppStateBus.appendOrUpdateStreamingPriya(modelText)
+                                AppStateBus.updateLiveState(LiveVoiceState.Speaking)
+                            }
                         }
-                        val modelText = outputTranscript?.text.orEmpty()
-                        if (modelText.isNotBlank()) {
-                            AppStateBus.appendOrUpdateStreamingPriya(modelText)
-                            AppStateBus.updateLiveState(LiveVoiceState.Speaking)
+                        goAwayHandler = {
+                            Log.w(TAG, "Gemini Live GoAway received")
                         }
                     }
-                    goAwayHandler = {
-                        Log.w(TAG, "Gemini Live GoAway received")
-                    }
+                    session.startAudioConversation(audioConfig)
                 }
-
-                session.startAudioConversation(audioConfig)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -275,8 +322,257 @@ class PriyaLiveVoiceManager(
                 }
                 AppStateBus.updateLiveState(LiveVoiceState.Error(friendlyMessage))
             } finally {
+                isCustomAudioActive.set(false)
+                val latest = cachedSettings
+                AppStateBus.updateVoiceGateStatus(
+                    VoiceGateStatus(
+                        sessionActive = false,
+                        voiceLockEnabled = latest.ownerVoiceLockEnabled,
+                        hasProfile = latest.ownerVoiceprint != null,
+                        similarityPercent = 0,
+                        isOwnerMatched = false,
+                        isNoiseBlocked = false,
+                        statusBn = if (latest.ownerVoiceLockEnabled && latest.ownerVoiceprint != null) {
+                            "মালিকের ভয়েস লক সক্রিয়"
+                        } else {
+                            "অ্যান্টি-নয়েজ প্রস্তুত"
+                        }
+                    )
+                )
                 onSessionEnded?.invoke()
             }
+        }
+    }
+
+    @OptIn(PublicPreviewAPI::class)
+    private suspend fun runBiometricGatedAudioSession(
+        session: LiveSession,
+        biometrics: VoiceBiometricEngine,
+        silentWaitForOwner: Boolean
+    ) {
+        val audioInput = biometrics.openProcessedAudioRecord(
+            sampleRate = VoiceBiometricEngine.SAMPLE_RATE,
+            preferredBufferBytes = 6400
+        ) ?: throw IllegalStateException("নয়েজ-ফিল্টার অডিও ইনপুট চালু করা যায়নি।")
+
+        val minOutBuf = AudioTrack.getMinBufferSize(
+            24_000,
+            AudioFormat.CHANNEL_OUT_MONO,
+            AudioFormat.ENCODING_PCM_16BIT
+        ).coerceAtLeast(8192)
+        val audioTrack = AudioTrack.Builder()
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            .setAudioFormat(
+                AudioFormat.Builder()
+                    .setSampleRate(24_000)
+                    .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                    .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                    .build()
+            )
+            .setBufferSizeInBytes(minOutBuf * 2)
+            .setTransferMode(AudioTrack.MODE_STREAM)
+            .build()
+
+        isCustomAudioActive.set(true)
+        val audioPlayingUntilMs = AtomicLong(0L)
+        val verifiedOwnerEver = AtomicBoolean(!silentWaitForOwner)
+        val verifier = biometrics.RollingVerifier()
+
+        try {
+            audioTrack.play()
+            audioInput.audioRecord.startRecording()
+
+            coroutineScope {
+                val receiveJob = launch(Dispatchers.IO) {
+                    session.receive().collect { msg ->
+                        when (msg) {
+                            is LiveServerContent -> {
+                                if (msg.interrupted) {
+                                    runCatching {
+                                        audioTrack.pause()
+                                        audioTrack.flush()
+                                        audioTrack.play()
+                                    }
+                                    audioPlayingUntilMs.set(0L)
+                                }
+
+                                val userText = msg.inputTranscription?.text.orEmpty()
+                                if (userText.isNotBlank()) {
+                                    AppStateBus.setLastHeardTranscript(userText)
+                                    AppStateBus.appendConversation(MessageRole.USER, userText)
+                                    AppStateBus.updateLiveState(LiveVoiceState.Listening)
+                                    if (sosGuardianManager != null) {
+                                        launch {
+                                            if (sosGuardianManager.matchesSecretSosPhrase(userText)) {
+                                                sosGuardianManager.triggerEmergencySos("লাইভ ভয়েস সিক্রেট SOS")
+                                            }
+                                        }
+                                    }
+                                }
+
+                                val modelText = msg.outputTranscription?.text.orEmpty()
+                                if (modelText.isNotBlank()) {
+                                    AppStateBus.appendOrUpdateStreamingPriya(modelText)
+                                    AppStateBus.updateLiveState(LiveVoiceState.Speaking)
+                                }
+
+                                val parts = msg.content?.parts.orEmpty()
+                                for (part in parts) {
+                                    if (part is InlineDataPart &&
+                                        part.mimeType.startsWith("audio/") &&
+                                        part.inlineData.isNotEmpty()
+                                    ) {
+                                        val pcm = part.inlineData
+                                        val durationMs = ((pcm.size / 2L) * 1000L) / 24_000L
+                                        audioPlayingUntilMs.set(
+                                            max(audioPlayingUntilMs.get(), System.currentTimeMillis()) + durationMs
+                                        )
+                                        AppStateBus.updateLiveState(LiveVoiceState.Speaking)
+                                        audioTrack.write(pcm, 0, pcm.size)
+                                    }
+                                }
+
+                                if (msg.turnComplete) {
+                                    AppStateBus.updateLiveState(LiveVoiceState.Listening)
+                                }
+                            }
+
+                            is LiveServerToolCall -> {
+                                val responses = msg.functionCalls.map { call ->
+                                    AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool(call.name))
+                                    toolRegistry.execute(call)
+                                }
+                                session.sendFunctionResponse(responses)
+                                AppStateBus.updateLiveState(LiveVoiceState.Speaking)
+                            }
+
+                            is LiveServerGoAway -> {
+                                Log.w(TAG, "Gemini Live GoAway received (${msg.timeLeft})")
+                            }
+                        }
+                    }
+                }
+
+                val recordJob = launch(Dispatchers.IO) {
+                    val chunkBytes = 3200 // 100ms @ 16kHz PCM16 mono
+                    val buffer = ByteArray(chunkBytes)
+                    val preRoll = ArrayDeque<ByteArray>(3)
+                    var lastMatchedMs = 0L
+                    var wasSendingToGemini = false
+                    var lastStatusPushMs = 0L
+                    val sessionStartMs = System.currentTimeMillis()
+
+                    while (isActive && isCustomAudioActive.get()) {
+                        val read = audioInput.audioRecord.read(buffer, 0, buffer.size)
+                        if (read <= 0) continue
+
+                        val chunk = buffer.copyOf(read)
+                        val now = System.currentTimeMillis()
+
+                        // If triggered silently via background wake-word and owner never verifies in 7.5s, close silently
+                        if (!verifiedOwnerEver.get() && (now - sessionStartMs) > 7_500L) {
+                            Log.d(TAG, "Wake-word triggered without owner verification; closing silently")
+                            isCustomAudioActive.set(false)
+                            break
+                        }
+
+                        val settings = cachedSettings
+                        val enforceProfile = if (settings.ownerVoiceLockEnabled) settings.ownerVoiceprint else null
+                        val isPlayback = now < audioPlayingUntilMs.get()
+
+                        val decision = verifier.evaluateChunk(
+                            pcm16Bytes = chunk,
+                            byteCount = read,
+                            profile = enforceProfile,
+                            thresholdPercent = settings.voiceMatchThresholdPercent,
+                            strictNoiseFilter = settings.antiNoiseStrictMode,
+                            isPlaybackActive = isPlayback
+                        )
+
+                        val stateChanged = (decision.isOwnerMatched != wasSendingToGemini)
+                        if (stateChanged || (now - lastStatusPushMs) >= 140L) {
+                            lastStatusPushMs = now
+                            AppStateBus.updateVoiceGateStatus(
+                                VoiceGateStatus(
+                                    sessionActive = true,
+                                    voiceLockEnabled = settings.ownerVoiceLockEnabled,
+                                    hasProfile = settings.ownerVoiceprint != null,
+                                    similarityPercent = decision.similarityPercent,
+                                    isOwnerMatched = decision.isOwnerMatched,
+                                    isNoiseBlocked = decision.isNoiseBlocked,
+                                    statusBn = decision.statusBn
+                                )
+                            )
+                        }
+
+                        if (decision.isOwnerMatched) {
+                            lastMatchedMs = now
+                            verifiedOwnerEver.set(true)
+
+                            // Owner barge-in: stop Priya playback immediately
+                            if (isPlayback) {
+                                runCatching {
+                                    audioTrack.pause()
+                                    audioTrack.flush()
+                                    audioTrack.play()
+                                }
+                                audioPlayingUntilMs.set(0L)
+                                AppStateBus.updateLiveState(LiveVoiceState.Listening)
+                            }
+
+                            if (!wasSendingToGemini) {
+                                // Send clean 300ms pre-roll so the first syllable isn't clipped
+                                while (preRoll.isNotEmpty()) {
+                                    val pre = preRoll.removeFirst()
+                                    session.sendAudioRealtime(InlineData(pre, "audio/pcm"))
+                                }
+                                wasSendingToGemini = true
+                            }
+                            session.sendAudioRealtime(InlineData(chunk, "audio/pcm"))
+                        } else if (wasSendingToGemini && !decision.isHumanSpeech && (now - lastMatchedMs) < 680L) {
+                            // Short breath/gap inside owner's sentence -> keep flowing cleanly
+                            session.sendAudioRealtime(InlineData(chunk, "audio/pcm"))
+                        } else {
+                            // Blocked stranger voice OR background noise OR ambient silence
+                            if (decision.isHumanSpeech && !decision.isOwnerMatched) {
+                                // Clear pre-roll immediately so another speaker's voice never leaks in
+                                preRoll.clear()
+                            } else if (!decision.isHumanSpeech && !decision.isNoiseBlocked) {
+                                if (preRoll.size >= 3) preRoll.removeFirst()
+                                preRoll.addLast(chunk)
+                            }
+
+                            if (wasSendingToGemini) {
+                                // Flush 400ms of digital zero silence so Gemini VAD finishes turn cleanly
+                                val zeroSilence = ByteArray(chunkBytes)
+                                repeat(4) {
+                                    session.sendAudioRealtime(InlineData(zeroSilence, "audio/pcm"))
+                                }
+                                wasSendingToGemini = false
+                            }
+                        }
+                    }
+                }
+
+                recordJob.join()
+                receiveJob.cancel()
+            }
+        } finally {
+            isCustomAudioActive.set(false)
+            runCatching { session.stopReceiving() }
+            runCatching { session.close() }
+            audioInput.release()
+            runCatching {
+                audioTrack.pause()
+                audioTrack.flush()
+                audioTrack.release()
+            }
+            AppStateBus.updateLiveState(LiveVoiceState.Idle)
         }
     }
 
@@ -343,11 +639,15 @@ class PriyaLiveVoiceManager(
 
     @OptIn(PublicPreviewAPI::class)
     fun stopLiveVoiceSession() {
+        isCustomAudioActive.set(false)
+        liveSessionJob?.cancel()
+        liveSessionJob = null
         val session = activeLiveSession
         activeLiveSession = null
         scope.launch {
             try {
                 session?.stopAudioConversation()
+                session?.stopReceiving()
                 session?.close()
             } catch (e: Exception) {
                 Log.w(TAG, "Error stopping live session", e)

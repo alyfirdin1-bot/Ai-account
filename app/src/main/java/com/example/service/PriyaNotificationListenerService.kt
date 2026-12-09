@@ -1,12 +1,16 @@
 package com.example.service
 
 import android.app.Notification
+import android.app.Person
+import android.os.Build
+import android.os.Bundle
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.example.data.AppStateBus
 import com.example.data.AutoReplyStatus
 import com.example.data.CapturedMessage
+import com.example.data.MessageRole
 import com.example.di.PriyaAppGraph
 import com.example.finance.FinanceNotificationParser
 import kotlinx.coroutines.CoroutineScope
@@ -21,6 +25,9 @@ private const val TAG = "PriyaNotification"
 class PriyaNotificationListenerService : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val dedupeLock = Any()
+    private val recentHandledMessages = LinkedHashMap<String, Long>()
+    private val recentSentReplies = LinkedHashMap<String, Long>()
 
     private val supportedApps = mapOf(
         "com.whatsapp" to "WhatsApp",
@@ -32,16 +39,31 @@ class PriyaNotificationListenerService : NotificationListenerService() {
     private val dialerPackages = setOf(
         "com.google.android.dialer",
         "com.android.dialer",
+        "com.android.phone",
         "com.android.incallui",
         "com.samsung.android.incallui",
         "com.oneplus.dialer",
         "com.coloros.incallui",
-        "com.miui.incallui"
+        "com.miui.incallui",
+        "com.xiaomi.incallui"
+    )
+
+    private val ignoredSystemPhrases = listOf(
+        "checking for new messages",
+        "new messages",
+        "unread messages",
+        "typing...",
+        "is typing",
+        "tap for more info",
+        "chat heads active",
+        "নতুন মেসেজ চেক",
+        "টাইপ করছে"
     )
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         AppStateBus.setNotificationAccessConnected(true)
+        PriyaAppGraph.get(applicationContext).speechAnnouncer.warmup()
         Log.d(TAG, "NotificationListenerService connected")
     }
 
@@ -57,14 +79,17 @@ class PriyaNotificationListenerService : NotificationListenerService() {
 
         if (notification.category == Notification.CATEGORY_CALL || sbn.packageName in dialerPackages) {
             val callerTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-            val callText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.lowercase().orEmpty()
-            val isIncoming = callText.contains("incoming") ||
-                callText.contains("ইনকামিং") ||
-                callText.contains("calling") ||
-                callText.contains("কল") ||
+            val callText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+            val callSubText = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()?.trim().orEmpty()
+            val lowerText = callText.lowercase()
+            val isIncoming = lowerText.contains("incoming") ||
+                lowerText.contains("ইনকামিং") ||
+                lowerText.contains("calling") ||
+                lowerText.contains("কল") ||
                 notification.fullScreenIntent != null
-            if (isIncoming && callerTitle.isNotEmpty()) {
-                PriyaAppGraph.get(applicationContext).callManager.onDialerNotificationCallerDetected(callerTitle)
+            if (isIncoming && (callerTitle.isNotEmpty() || callText.isNotEmpty())) {
+                PriyaAppGraph.get(applicationContext).callManager
+                    .onDialerNotificationCallerDetected(callerTitle, callText, callSubText)
             }
             return
         }
@@ -86,10 +111,28 @@ class PriyaNotificationListenerService : NotificationListenerService() {
 
         val appLabel = supportedApps[sbn.packageName] ?: return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
 
-        val sender = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-        val messageText = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-        if (sender.isEmpty() || messageText.isEmpty()) return
+        val (sender, messageText) = extractSenderAndMessage(extras) ?: return
+        if (isIgnoredSystemOrSelfMessage(sender, messageText, extras)) return
+
+        // Deduplicate rapid notification updates and ignore our own echoed RemoteInput replies
+        val now = System.currentTimeMillis()
+        synchronized(dedupeLock) {
+            pruneOldEntries(recentHandledMessages, now, 45_000L)
+            pruneOldEntries(recentSentReplies, now, 60_000L)
+
+            val echoKey = "${sbn.packageName}|${messageText.lowercase()}"
+            if (recentSentReplies.containsKey(echoKey)) {
+                return
+            }
+
+            val dedupeKey = "${sbn.packageName}|${sender.lowercase()}|${messageText.lowercase()}"
+            if (recentHandledMessages.containsKey(dedupeKey)) {
+                return
+            }
+            recentHandledMessages[dedupeKey] = now
+        }
 
         val replyAction = notification.actions?.firstOrNull { action ->
             !action.remoteInputs.isNullOrEmpty()
@@ -109,18 +152,29 @@ class PriyaNotificationListenerService : NotificationListenerService() {
 
         AppStateBus.recordCapturedMessage(captured, replyAction)
 
-        if (replyAction == null) return
-
         scope.launch {
             val graph = PriyaAppGraph.get(applicationContext)
             val settings = graph.settingsRepository.getCurrentSettings()
+
+            if (settings.autoSpeakIncomingMessages) {
+                graph.speechAnnouncer.speak("$appLabel-এ $sender মেসেজ দিয়েছে: $messageText")
+            }
+
             val shouldAutoReply = when (sbn.packageName) {
                 "com.whatsapp", "com.whatsapp.w4b" -> settings.autoReplyWhatsApp
                 "com.facebook.orca", "com.facebook.mlite" -> settings.autoReplyMessenger
                 else -> false
             }
 
-            if (!shouldAutoReply) return@launch
+            if (!shouldAutoReply || replyAction == null) {
+                if (settings.autoSpeakIncomingMessages) {
+                    AppStateBus.appendConversation(
+                        MessageRole.PRIYA,
+                        "$appLabel ($sender): \"$messageText\""
+                    )
+                }
+                return@launch
+            }
 
             AppStateBus.updateMessageStatus(capturedId, AutoReplyStatus.AI_DRAFTING)
             try {
@@ -131,17 +185,97 @@ class PriyaNotificationListenerService : NotificationListenerService() {
                     styleInstruction = settings.autoReplyInstruction
                 )
                 if (aiReply.isNotBlank()) {
-                    graph.deviceController.sendNotificationReplyById(
+                    synchronized(dedupeLock) {
+                        recentSentReplies["${sbn.packageName}|${aiReply.lowercase()}"] = System.currentTimeMillis()
+                    }
+                    val sendResult = graph.deviceController.sendNotificationReplyById(
                         messageId = capturedId,
                         replyBody = aiReply,
                         isAutoReply = true
                     )
+                    if (sendResult.isSuccess) {
+                        AppStateBus.appendConversation(
+                            MessageRole.PRIYA,
+                            "$appLabel ($sender): \"$messageText\"\nঅটো-রিপ্লাই: \"$aiReply\""
+                        )
+                        if (settings.autoSpeakIncomingMessages) {
+                            graph.speechAnnouncer.speak("অটো রিপ্লাই পাঠানো হয়েছে: $aiReply")
+                        }
+                    } else if (settings.autoSpeakIncomingMessages) {
+                        graph.speechAnnouncer.speak("রিপ্লাই পাঠানো যায়নি।")
+                    }
                 } else {
                     AppStateBus.updateMessageStatus(capturedId, AutoReplyStatus.FAILED)
                 }
             } catch (e: Exception) {
                 Log.e(TAG, "Auto-reply generation failed", e)
                 AppStateBus.updateMessageStatus(capturedId, AutoReplyStatus.FAILED)
+            }
+        }
+    }
+
+    private fun extractSenderAndMessage(extras: Bundle): Pair<String, String>? {
+        val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
+        val fallbackTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+
+        // Prefer MessagingStyle EXTRA_MESSAGES array for accurate latest sender + message body
+        @Suppress("DEPRECATION")
+        val rawMessages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+        if (!rawMessages.isNullOrEmpty()) {
+            val lastBundle = rawMessages.lastOrNull() as? Bundle
+            if (lastBundle != null) {
+                val msgText = lastBundle.getCharSequence("text")?.toString()?.trim().orEmpty()
+                val msgSender = extractBundleSender(lastBundle)
+                    ?: convTitle
+                    ?: fallbackTitle
+                if (msgSender.isNotEmpty() && msgText.isNotEmpty()) {
+                    return msgSender to msgText
+                }
+            }
+        }
+
+        val sender = fallbackTitle
+        val body = (extras.getCharSequence(Notification.EXTRA_TEXT)
+            ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString()?.trim().orEmpty()
+        if (sender.isEmpty() || body.isEmpty()) return null
+        return sender to body
+    }
+
+    private fun extractBundleSender(bundle: Bundle): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            @Suppress("DEPRECATION")
+            val person = bundle.getParcelable<Person>("sender_person")
+            val name = person?.name?.toString()?.trim()
+            if (!name.isNullOrEmpty()) return name
+        }
+        return bundle.getCharSequence("sender")?.toString()?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun isIgnoredSystemOrSelfMessage(sender: String, body: String, extras: Bundle): Boolean {
+        val lowerSender = sender.lowercase()
+        val lowerBody = body.lowercase()
+        if (lowerSender == "you" || lowerSender == "me" || lowerSender == "আপনি") return true
+
+        val selfName = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            @Suppress("DEPRECATION")
+            extras.getParcelable<Person>(Notification.EXTRA_MESSAGING_PERSON)?.name?.toString()?.trim()
+        } else {
+            extras.getCharSequence(Notification.EXTRA_SELF_DISPLAY_NAME)?.toString()?.trim()
+        }
+        if (!selfName.isNullOrBlank() && sender.equals(selfName, ignoreCase = true)) {
+            return true
+        }
+
+        return ignoredSystemPhrases.any { phrase ->
+            lowerBody.contains(phrase) || lowerSender.contains("whatsapp") && lowerBody.contains("messages")
+        }
+    }
+
+    private fun pruneOldEntries(map: LinkedHashMap<String, Long>, now: Long, ttlMs: Long) {
+        val it = map.entries.iterator()
+        while (it.hasNext()) {
+            if (now - it.next().value > ttlMs) {
+                it.remove()
             }
         }
     }
