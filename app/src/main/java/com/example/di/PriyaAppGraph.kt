@@ -3,6 +3,7 @@ package com.example.di
 import android.content.Context
 import com.example.ai.AssistantToolRegistry
 import com.example.ai.PriyaLiveVoiceManager
+import com.example.ai.configureAppCheck
 import com.example.data.AssistantSettingsRepository
 import com.example.device.DeviceController
 import com.example.device.PriyaCallManager
@@ -12,6 +13,10 @@ import com.example.overlay.FloatingOrbManager
 
 class PriyaAppGraph private constructor(context: Context) {
     private val appContext = context.applicationContext
+
+    init {
+        configureAppCheck(appContext, null)
+    }
 
     val settingsRepository = AssistantSettingsRepository(appContext)
     val deviceController = DeviceController(appContext)

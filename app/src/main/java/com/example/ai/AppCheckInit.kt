@@ -18,10 +18,21 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+private var appCheckConfigured = false
+
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
         if (FirebaseApp.getApps(context).isEmpty()) {
-            FirebaseApp.initializeApp(context)
+            val initialized = FirebaseApp.initializeApp(context)
+            if (initialized == null) {
+                Log.e(TAG, "FirebaseApp.initializeApp returned null; google-services.json missing in APK.")
+                return
+            }
+        }
+
+        val intentDebugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
+        if (appCheckConfigured && intentDebugToken.isNullOrEmpty()) {
+            return
         }
 
         if (BuildConfig.DEBUG) {
@@ -30,7 +41,6 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 "$DEBUG_STORE_PREFIX$persistenceKey",
                 Context.MODE_PRIVATE
             )
-            val intentDebugToken = intent?.getStringExtra(DEBUG_TOKEN_EXTRA)
             if (!intentDebugToken.isNullOrEmpty()) {
                 // Synchronous commit() is required before DebugAppCheckProviderFactory reads it.
                 prefs.edit()
@@ -49,6 +59,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 DebugAppCheckProviderFactory.getInstance()
             )
+            appCheckConfigured = true
             Log.d(TAG, "DebugAppCheckProviderFactory installed.")
         } else {
             val resId = context.resources.getIdentifier(
@@ -62,6 +73,7 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                     FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                         RecaptchaAppCheckProviderFactory.getInstance(siteKey)
                     )
+                    appCheckConfigured = true
                     Log.d(TAG, "RecaptchaAppCheckProviderFactory installed.")
                 } else {
                     Log.e(TAG, "recaptcha_site_key resource string is blank.")
