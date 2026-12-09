@@ -865,8 +865,11 @@ class PriyaLiveVoiceManager(
                         val toolResponses = pendingCalls.map { call ->
                             toolRegistry.execute(call)
                         }
-                        val functionContent = content("function") {
-                            toolResponses.forEach { part(it) }
+                        val functionContent = content("user") {
+                            text("Tool execution results:\n" + toolResponses.joinToString("\n") { 
+                                val partResp = it.response
+                                "Tool ${it.name}: $partResp"
+                            })
                         }
                         if (overallReply.isNotEmpty() && !overallReply.endsWith("\n")) {
                             overallReply.append("\n")
