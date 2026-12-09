@@ -8,6 +8,7 @@ import com.example.data.AppStateBus
 import com.example.data.AutoReplyStatus
 import com.example.data.CapturedMessage
 import com.example.di.PriyaAppGraph
+import com.example.finance.FinanceNotificationParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -66,6 +67,21 @@ class PriyaNotificationListenerService : NotificationListenerService() {
                 PriyaAppGraph.get(applicationContext).callManager.onDialerNotificationCallerDetected(callerTitle)
             }
             return
+        }
+
+        val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
+        val rawBody = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+            ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim().orEmpty()
+
+        // Auto-track MFS (bKash/Nagad/Rocket/Bank) transactions from notifications
+        val parsedFinance = FinanceNotificationParser.parseFromNotification(sbn.packageName, rawTitle, rawBody)
+        if (parsedFinance != null) {
+            scope.launch {
+                val graph = PriyaAppGraph.get(applicationContext)
+                if (graph.settingsRepository.getCurrentSettings().financeAutoTrackEnabled) {
+                    graph.settingsRepository.addFinanceTransaction(parsedFinance)
+                }
+            }
         }
 
         val appLabel = supportedApps[sbn.packageName] ?: return

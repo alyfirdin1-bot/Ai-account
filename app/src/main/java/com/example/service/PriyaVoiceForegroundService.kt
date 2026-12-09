@@ -61,6 +61,7 @@ class PriyaVoiceForegroundService : Service() {
 
         val graph = PriyaAppGraph.get(applicationContext)
         graph.callManager.startListening()
+        graph.smartAutomationManager.startMonitoring()
 
         serviceScope.launch {
             graph.settingsRepository.settingsFlow.collectLatest { settings ->
@@ -187,6 +188,12 @@ class PriyaVoiceForegroundService : Service() {
 
                 override fun onResults(results: Bundle?) {
                     val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                    if (matches.any { isSosSpeechMatch(it) }) {
+                        PriyaAppGraph.get(applicationContext).sosGuardianManager
+                            .triggerEmergencySos("ব্যাকগ্রাউন্ড সিক্রেট ভয়েস SOS")
+                        scheduleWakeWordStart(1500L)
+                        return
+                    }
                     if (matches.any { matchesWakeWord(it) }) {
                         val matchedPhrase = matches.first()
                         onWakeWordDetected(matchedPhrase)
@@ -197,6 +204,11 @@ class PriyaVoiceForegroundService : Service() {
 
                 override fun onPartialResults(partialResults: Bundle?) {
                     val partials = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty()
+                    if (partials.any { isSosSpeechMatch(it) }) {
+                        PriyaAppGraph.get(applicationContext).sosGuardianManager
+                            .triggerEmergencySos("ব্যাকগ্রাউন্ড সিক্রেট ভয়েস SOS")
+                        return
+                    }
                     if (partials.any { matchesWakeWord(it) }) {
                         onWakeWordDetected(partials.first())
                     }
@@ -247,6 +259,14 @@ class PriyaVoiceForegroundService : Service() {
             "hey priya"
         )
         return wakeVariants.any { it.isNotEmpty() && text.contains(it) }
+    }
+
+    private fun isSosSpeechMatch(spoken: String): Boolean {
+        val text = spoken.trim().lowercase()
+        return text.contains("বাঁচাও প্রিয়া") ||
+            text.contains("বাঁচাও প্রিয়া") ||
+            text.contains("help me priya") ||
+            text.contains("emergency sos")
     }
 
     private fun onWakeWordDetected(heardPhrase: String) {

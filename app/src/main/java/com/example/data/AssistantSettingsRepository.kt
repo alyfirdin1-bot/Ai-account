@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
@@ -33,9 +34,25 @@ class AssistantSettingsRepository(private val context: Context) {
         val LOCKED_PACKAGES = stringSetPreferencesKey("locked_packages")
         val FLOATING_ORB_ENABLED = booleanPreferencesKey("floating_orb_enabled")
         val CALLER_ID_ANNOUNCE_ENABLED = booleanPreferencesKey("caller_id_announce_enabled")
+
+        // New Advanced Systems
+        val INTRUDER_SELFIE_ENABLED = booleanPreferencesKey("intruder_selfie_enabled")
+        val SOS_ENABLED = booleanPreferencesKey("sos_enabled")
+        val SOS_SECRET_PHRASE = stringPreferencesKey("sos_secret_phrase")
+        val SOS_CONTACT_NAME = stringPreferencesKey("sos_contact_name")
+        val SOS_CONTACT_PHONE = stringPreferencesKey("sos_contact_phone")
+        val FOCUS_MODE_ENABLED = booleanPreferencesKey("focus_mode_enabled")
+        val FOCUS_END_TIME = longPreferencesKey("focus_end_time")
+        val FOCUS_BLOCKED_PACKAGES = stringSetPreferencesKey("focus_blocked_packages")
+        val FINANCE_AUTO_TRACK_ENABLED = booleanPreferencesKey("finance_auto_track_enabled")
+
         val MEMORIES_JSON = stringPreferencesKey("memories_json")
         val NOTES_JSON = stringPreferencesKey("notes_json")
         val REMINDERS_JSON = stringPreferencesKey("reminders_json")
+        val FINANCE_JSON = stringPreferencesKey("finance_json")
+        val INTRUDERS_JSON = stringPreferencesKey("intruders_json")
+        val SMART_RULES_JSON = stringPreferencesKey("smart_rules_json")
+        val USAGE_LIMITS_JSON = stringPreferencesKey("usage_limits_json")
     }
 
     val settingsFlow: Flow<AssistantSettings> = context.assistantDataStore.data.map { prefs ->
@@ -51,7 +68,16 @@ class AssistantSettingsRepository(private val context: Context) {
             appLockPin = prefs[Keys.APP_LOCK_PIN] ?: "1234",
             lockedPackages = prefs[Keys.LOCKED_PACKAGES] ?: emptySet(),
             floatingOrbEnabled = prefs[Keys.FLOATING_ORB_ENABLED] ?: false,
-            callerIdAnnounceEnabled = prefs[Keys.CALLER_ID_ANNOUNCE_ENABLED] ?: true
+            callerIdAnnounceEnabled = prefs[Keys.CALLER_ID_ANNOUNCE_ENABLED] ?: true,
+            intruderSelfieEnabled = prefs[Keys.INTRUDER_SELFIE_ENABLED] ?: true,
+            sosEnabled = prefs[Keys.SOS_ENABLED] ?: true,
+            sosSecretPhrase = prefs[Keys.SOS_SECRET_PHRASE] ?: "বাঁচাও প্রিয়া",
+            sosContactName = prefs[Keys.SOS_CONTACT_NAME] ?: "",
+            sosContactPhone = prefs[Keys.SOS_CONTACT_PHONE] ?: "",
+            focusModeEnabled = prefs[Keys.FOCUS_MODE_ENABLED] ?: false,
+            focusEndTimeMillis = prefs[Keys.FOCUS_END_TIME] ?: 0L,
+            focusBlockedPackages = prefs[Keys.FOCUS_BLOCKED_PACKAGES] ?: emptySet(),
+            financeAutoTrackEnabled = prefs[Keys.FINANCE_AUTO_TRACK_ENABLED] ?: true
         )
     }
 
@@ -67,13 +93,30 @@ class AssistantSettingsRepository(private val context: Context) {
         parseReminders(prefs[Keys.REMINDERS_JSON])
     }
 
+    val financeFlow: Flow<List<FinanceTransaction>> = context.assistantDataStore.data.map { prefs ->
+        parseFinance(prefs[Keys.FINANCE_JSON])
+    }
+
+    val intrudersFlow: Flow<List<IntruderLogEntry>> = context.assistantDataStore.data.map { prefs ->
+        parseIntruders(prefs[Keys.INTRUDERS_JSON])
+    }
+
+    val smartRulesFlow: Flow<List<SmartRule>> = context.assistantDataStore.data.map { prefs ->
+        parseSmartRules(prefs[Keys.SMART_RULES_JSON])
+    }
+
+    val usageLimitsFlow: Flow<List<AppUsageLimit>> = context.assistantDataStore.data.map { prefs ->
+        parseUsageLimits(prefs[Keys.USAGE_LIMITS_JSON])
+    }
+
     suspend fun getCurrentSettings(): AssistantSettings = settingsFlow.first()
-
     suspend fun getCurrentMemories(): List<MemoryItem> = memoriesFlow.first()
-
     suspend fun getCurrentNotes(): List<VoiceNote> = voiceNotesFlow.first()
-
     suspend fun getCurrentReminders(): List<SmartReminder> = remindersFlow.first()
+    suspend fun getCurrentFinance(): List<FinanceTransaction> = financeFlow.first()
+    suspend fun getCurrentIntruders(): List<IntruderLogEntry> = intrudersFlow.first()
+    suspend fun getCurrentSmartRules(): List<SmartRule> = smartRulesFlow.first()
+    suspend fun getCurrentUsageLimits(): List<AppUsageLimit> = usageLimitsFlow.first()
 
     suspend fun setVoice(voice: AssistantVoice) {
         context.assistantDataStore.edit { it[Keys.VOICE_ID] = voice.id }
@@ -114,11 +157,7 @@ class AssistantSettingsRepository(private val context: Context) {
     suspend fun toggleLockedPackage(packageName: String) {
         context.assistantDataStore.edit { prefs ->
             val current = prefs[Keys.LOCKED_PACKAGES]?.toMutableSet() ?: mutableSetOf()
-            if (current.contains(packageName)) {
-                current.remove(packageName)
-            } else {
-                current.add(packageName)
-            }
+            if (current.contains(packageName)) current.remove(packageName) else current.add(packageName)
             prefs[Keys.LOCKED_PACKAGES] = current
         }
     }
@@ -137,6 +176,41 @@ class AssistantSettingsRepository(private val context: Context) {
 
     suspend fun setCallerIdAnnounceEnabled(enabled: Boolean) {
         context.assistantDataStore.edit { it[Keys.CALLER_ID_ANNOUNCE_ENABLED] = enabled }
+    }
+
+    suspend fun setIntruderSelfieEnabled(enabled: Boolean) {
+        context.assistantDataStore.edit { it[Keys.INTRUDER_SELFIE_ENABLED] = enabled }
+    }
+
+    suspend fun updateSosConfig(enabled: Boolean, secretPhrase: String, contactName: String, contactPhone: String) {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.SOS_ENABLED] = enabled
+            prefs[Keys.SOS_SECRET_PHRASE] = secretPhrase.trim().ifEmpty { "বাঁচাও প্রিয়া" }
+            prefs[Keys.SOS_CONTACT_NAME] = contactName.trim()
+            prefs[Keys.SOS_CONTACT_PHONE] = contactPhone.trim()
+        }
+    }
+
+    suspend fun setFocusSession(enabled: Boolean, endTimeMillis: Long, blockedPackages: Set<String>? = null) {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.FOCUS_MODE_ENABLED] = enabled
+            prefs[Keys.FOCUS_END_TIME] = endTimeMillis
+            if (blockedPackages != null) {
+                prefs[Keys.FOCUS_BLOCKED_PACKAGES] = blockedPackages
+            }
+        }
+    }
+
+    suspend fun toggleFocusPackage(packageName: String) {
+        context.assistantDataStore.edit { prefs ->
+            val current = prefs[Keys.FOCUS_BLOCKED_PACKAGES]?.toMutableSet() ?: mutableSetOf()
+            if (current.contains(packageName)) current.remove(packageName) else current.add(packageName)
+            prefs[Keys.FOCUS_BLOCKED_PACKAGES] = current
+        }
+    }
+
+    suspend fun setFinanceAutoTrackEnabled(enabled: Boolean) {
+        context.assistantDataStore.edit { it[Keys.FINANCE_AUTO_TRACK_ENABLED] = enabled }
     }
 
     suspend fun addMemory(fact: String): MemoryItem {
@@ -204,6 +278,79 @@ class AssistantSettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun addFinanceTransaction(tx: FinanceTransaction) {
+        context.assistantDataStore.edit { prefs ->
+            val existing = parseFinance(prefs[Keys.FINANCE_JSON])
+            // Deduplicate identical notifications arriving within 15 seconds
+            val duplicate = existing.any {
+                it.amountBdt == tx.amountBdt &&
+                    it.provider == tx.provider &&
+                    it.type == tx.type &&
+                    kotlin.math.abs(it.timestampMillis - tx.timestampMillis) < 15_000L
+            }
+            if (!duplicate) {
+                val updated = (listOf(tx) + existing).take(120)
+                prefs[Keys.FINANCE_JSON] = serializeFinance(updated)
+            }
+        }
+    }
+
+    suspend fun deleteFinanceTransaction(id: String) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = parseFinance(prefs[Keys.FINANCE_JSON]).filterNot { it.id == id }
+            prefs[Keys.FINANCE_JSON] = serializeFinance(updated)
+        }
+    }
+
+    suspend fun addIntruderLog(entry: IntruderLogEntry) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = (listOf(entry) + parseIntruders(prefs[Keys.INTRUDERS_JSON])).take(25)
+            prefs[Keys.INTRUDERS_JSON] = serializeIntruders(updated)
+        }
+    }
+
+    suspend fun clearIntruderLogs() {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.INTRUDERS_JSON] = "[]"
+        }
+    }
+
+    suspend fun addSmartRule(rule: SmartRule) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = (listOf(rule) + parseSmartRules(prefs[Keys.SMART_RULES_JSON])).take(20)
+            prefs[Keys.SMART_RULES_JSON] = serializeSmartRules(updated)
+        }
+    }
+
+    suspend fun toggleSmartRule(id: String) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = parseSmartRules(prefs[Keys.SMART_RULES_JSON]).map {
+                if (it.id == id) it.copy(enabled = !it.enabled) else it
+            }
+            prefs[Keys.SMART_RULES_JSON] = serializeSmartRules(updated)
+        }
+    }
+
+    suspend fun deleteSmartRule(id: String) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = parseSmartRules(prefs[Keys.SMART_RULES_JSON]).filterNot { it.id == id }
+            prefs[Keys.SMART_RULES_JSON] = serializeSmartRules(updated)
+        }
+    }
+
+    suspend fun setAppUsageLimit(limit: AppUsageLimit) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseUsageLimits(prefs[Keys.USAGE_LIMITS_JSON])
+                .filterNot { it.packageName == limit.packageName }
+            val updated = if (limit.dailyLimitMinutes > 0) {
+                (listOf(limit) + current).take(30)
+            } else {
+                current
+            }
+            prefs[Keys.USAGE_LIMITS_JSON] = serializeUsageLimits(updated)
+        }
+    }
+
     private fun parseMemories(raw: String?): List<MemoryItem> {
         if (raw.isNullOrBlank()) return emptyList()
         return runCatching {
@@ -222,13 +369,11 @@ class AssistantSettingsRepository(private val context: Context) {
     private fun serializeMemories(items: List<MemoryItem>): String {
         val arr = JSONArray()
         items.forEach { item ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", item.id)
-                    put("fact", item.fact)
-                    put("createdAtMillis", item.createdAtMillis)
-                }
-            )
+            arr.put(JSONObject().apply {
+                put("id", item.id)
+                put("fact", item.fact)
+                put("createdAtMillis", item.createdAtMillis)
+            })
         }
         return arr.toString()
     }
@@ -252,14 +397,12 @@ class AssistantSettingsRepository(private val context: Context) {
     private fun serializeNotes(items: List<VoiceNote>): String {
         val arr = JSONArray()
         items.forEach { item ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", item.id)
-                    put("title", item.title)
-                    put("content", item.content)
-                    put("createdAtMillis", item.createdAtMillis)
-                }
-            )
+            arr.put(JSONObject().apply {
+                put("id", item.id)
+                put("title", item.title)
+                put("content", item.content)
+                put("createdAtMillis", item.createdAtMillis)
+            })
         }
         return arr.toString()
     }
@@ -283,14 +426,144 @@ class AssistantSettingsRepository(private val context: Context) {
     private fun serializeReminders(items: List<SmartReminder>): String {
         val arr = JSONArray()
         items.forEach { item ->
-            arr.put(
-                JSONObject().apply {
-                    put("id", item.id)
-                    put("title", item.title)
-                    put("triggerAtMillis", item.triggerAtMillis)
-                    put("isCompleted", item.isCompleted)
-                }
-            )
+            arr.put(JSONObject().apply {
+                put("id", item.id)
+                put("title", item.title)
+                put("triggerAtMillis", item.triggerAtMillis)
+                put("isCompleted", item.isCompleted)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun parseFinance(raw: String?): List<FinanceTransaction> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                FinanceTransaction(
+                    id = obj.getString("id"),
+                    type = if (obj.optString("type") == FinanceType.INCOME.name) FinanceType.INCOME else FinanceType.EXPENSE,
+                    amountBdt = obj.optDouble("amountBdt", 0.0),
+                    provider = obj.optString("provider", "Manual"),
+                    title = obj.optString("title", ""),
+                    note = obj.optString("note", ""),
+                    timestampMillis = obj.optLong("timestampMillis", System.currentTimeMillis())
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeFinance(items: List<FinanceTransaction>): String {
+        val arr = JSONArray()
+        items.forEach { tx ->
+            arr.put(JSONObject().apply {
+                put("id", tx.id)
+                put("type", tx.type.name)
+                put("amountBdt", tx.amountBdt)
+                put("provider", tx.provider)
+                put("title", tx.title)
+                put("note", tx.note)
+                put("timestampMillis", tx.timestampMillis)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun parseIntruders(raw: String?): List<IntruderLogEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                IntruderLogEntry(
+                    id = obj.getString("id"),
+                    packageName = obj.optString("packageName", ""),
+                    appLabel = obj.optString("appLabel", "Locked App"),
+                    imagePath = obj.optString("imagePath", ""),
+                    timestampMillis = obj.optLong("timestampMillis", System.currentTimeMillis())
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeIntruders(items: List<IntruderLogEntry>): String {
+        val arr = JSONArray()
+        items.forEach { entry ->
+            arr.put(JSONObject().apply {
+                put("id", entry.id)
+                put("packageName", entry.packageName)
+                put("appLabel", entry.appLabel)
+                put("imagePath", entry.imagePath)
+                put("timestampMillis", entry.timestampMillis)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun parseSmartRules(raw: String?): List<SmartRule> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                SmartRule(
+                    id = obj.getString("id"),
+                    nameBn = obj.getString("nameBn"),
+                    triggerType = obj.optString("triggerType", "WIFI"),
+                    wifiSsid = obj.optString("wifiSsid", ""),
+                    latitude = obj.optDouble("latitude", 0.0),
+                    longitude = obj.optDouble("longitude", 0.0),
+                    radiusMeters = obj.optInt("radiusMeters", 150),
+                    routineKey = obj.optString("routineKey", "office"),
+                    enabled = obj.optBoolean("enabled", true)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeSmartRules(items: List<SmartRule>): String {
+        val arr = JSONArray()
+        items.forEach { r ->
+            arr.put(JSONObject().apply {
+                put("id", r.id)
+                put("nameBn", r.nameBn)
+                put("triggerType", r.triggerType)
+                put("wifiSsid", r.wifiSsid)
+                put("latitude", r.latitude)
+                put("longitude", r.longitude)
+                put("radiusMeters", r.radiusMeters)
+                put("routineKey", r.routineKey)
+                put("enabled", r.enabled)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun parseUsageLimits(raw: String?): List<AppUsageLimit> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                AppUsageLimit(
+                    packageName = obj.getString("packageName"),
+                    appName = obj.optString("appName", obj.getString("packageName")),
+                    dailyLimitMinutes = obj.optInt("dailyLimitMinutes", 30)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeUsageLimits(items: List<AppUsageLimit>): String {
+        val arr = JSONArray()
+        items.forEach { limit ->
+            arr.put(JSONObject().apply {
+                put("packageName", limit.packageName)
+                put("appName", limit.appName)
+                put("dailyLimitMinutes", limit.dailyLimitMinutes)
+            })
         }
         return arr.toString()
     }

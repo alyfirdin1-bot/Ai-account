@@ -50,6 +50,8 @@ class AppLockOverlayManager(
     fun showLockOverlay(
         packageName: String,
         appLabel: String,
+        reasonSubtitle: String? = null,
+        onWrongPinAttempt: ((String, String) -> Unit)? = null,
         onCancelHome: () -> Unit
     ) {
         if (!Settings.canDrawOverlays(context)) {
@@ -65,7 +67,7 @@ class AppLockOverlayManager(
             currentLockedPackage = packageName
             enteredPin.clear()
 
-            val view = buildLockView(appLabel, packageName, onCancelHome)
+            val view = buildLockView(appLabel, packageName, reasonSubtitle, onWrongPinAttempt, onCancelHome)
             val layoutType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             } else {
@@ -114,6 +116,8 @@ class AppLockOverlayManager(
     private fun buildLockView(
         appLabel: String,
         packageName: String,
+        reasonSubtitle: String?,
+        onWrongPinAttempt: ((String, String) -> Unit)?,
         onCancelHome: () -> Unit
     ): View {
         val dp = { v: Int ->
@@ -132,8 +136,8 @@ class AppLockOverlayManager(
         }
 
         val badge = TextView(context).apply {
-            text = "PRIYA SMART LOCK"
-            setTextColor(Color.parseColor("#2DD4BF"))
+            text = if (reasonSubtitle != null) "PRIYA FOCUS & TIME GUARD" else "PRIYA SMART LOCK"
+            setTextColor(Color.parseColor(if (reasonSubtitle != null) "#F59E0B" else "#2DD4BF"))
             textSize = 12f
             letterSpacing = 0.14f
             typeface = Typeface.DEFAULT_BOLD
@@ -152,8 +156,8 @@ class AppLockOverlayManager(
         root.addView(title)
 
         val statusText = TextView(context).apply {
-            text = "পিন দিন অথবা ভয়েস পিন বলুন"
-            setTextColor(Color.parseColor("#94A3B8"))
+            text = reasonSubtitle ?: "পিন দিন অথবা ভয়েস পিন বলুন"
+            setTextColor(Color.parseColor(if (reasonSubtitle != null) "#FCD34D" else "#94A3B8"))
             textSize = 14f
             gravity = Gravity.CENTER
             setPadding(0, 0, 0, dp(22))
@@ -188,8 +192,9 @@ class AppLockOverlayManager(
                     } else {
                         enteredPin.clear()
                         refreshPinDots()
-                        statusText.text = "ভুল পিন! আবার চেষ্টা করুন"
+                        statusText.text = "ভুল পিন! অনুপ্রবেশকারীর ছবি সংরক্ষিত হচ্ছে..."
                         statusText.setTextColor(Color.parseColor("#FB7185"))
+                        onWrongPinAttempt?.invoke(packageName, appLabel)
                     }
                 }
             }

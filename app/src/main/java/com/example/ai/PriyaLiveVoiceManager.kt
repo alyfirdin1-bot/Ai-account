@@ -13,6 +13,7 @@ import com.example.data.AssistantSettingsRepository
 import com.example.data.AssistantVoice
 import com.example.data.LiveVoiceState
 import com.example.data.MessageRole
+import com.example.security.SosGuardianManager
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -69,7 +70,8 @@ private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
 class PriyaLiveVoiceManager(
     private val context: Context,
     private val settingsRepository: AssistantSettingsRepository,
-    val toolRegistry: AssistantToolRegistry
+    val toolRegistry: AssistantToolRegistry,
+    private val sosGuardianManager: SosGuardianManager? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -94,19 +96,14 @@ class PriyaLiveVoiceManager(
                 - ইউজার যে ভাষায় কথা বলবে (বিশেষত স্বাভাবিক প্রমিত বাংলায়) সংক্ষিপ্ত, প্রাণবন্ত ও বন্ধুত্বপূর্ণ উত্তর দাও।
                 - ইউজার ফোনে যেকোনো কাজ করতে বললেই সাথে সাথে উপযুক্ত টুল ফাংশন কল করো:
                   • কোনো অ্যাপ খোলা/ঢোকা: open_app ব্যবহার করো।
+                  • অটোনোমাস UI এজেন্ট ("YouTube খুলে অমুক গান চালাও" বা "অ্যাপের ভেতর নির্দিষ্ট কাজ করো"): প্রথমে open_app বা search_anywhere চালাও, তারপর inspect_interactive_ui দিয়ে স্ক্রিনের বাটন/ইনপুট ও @(x%,y%) দেখো এবং click_text বা tap_screen_coordinates দিয়ে ধাপে ধাপে কাজ শেষ করো!
                   • অ্যাপ বন্ধ করা বা বের হওয়া ("অ্যাপ ক্লোজ করো", "বের হও", "হোমে যাও"): close_or_exit_app ব্যবহার করো।
-                  • ইউটিউব, গুগল, প্লে স্টোর, ম্যাপ বা বর্তমান খোলা অ্যাপের ভেতর কিছু সার্চ করা: search_anywhere ব্যবহার করো।
-                  • স্ক্রিনের কোনো সার্চ বক্স বা ইনপুট ফিল্ডে লেখা: type_text_on_screen ব্যবহার করো।
-                  • স্ক্রিনে এখন কী আছে দেখা: read_screen_content ব্যবহার করো।
-                  • স্ক্রিনের লেখা বাংলায় অনুবাদ করা ("স্ক্রিন অনুবাদ করো", "এটা বাংলায় বলো"): translate_screen_to_bengali ব্যবহার করো।
-                  • স্ক্রল, সোয়াইপ, বাটনে ক্লিক, ব্যাক, হোম, স্ক্রিনশট, স্ক্রিন লক: accessibility_action ব্যবহার করো।
-                  • ভলিউম বাড়ানো/কমানো/মিউট বা গান প্লে/পজ: control_media_or_volume ব্যবহার করো।
-                  • অ্যালার্ম বা টাইমার সেট: set_alarm_or_timer ব্যবহার করো।
-                  • রুটিন মোড চালু ("অফিস মোড অন করো", "নাইট মোড", "ড্রাইভিং মোড", "মিটিং মোড"): run_routine_macro ব্যবহার করো।
-                  • স্মার্ট মেমোরি ("মনে রেখো...", "আমার কী কী মনে রেখেছো?", "ভুলে যাও"): save_memory, recall_memories, delete_memory ব্যবহার করো।
-                  • ভয়েস নোটস ও রিমাইন্ডার ("নোট লেখো", "বাজারের তালিকা", "১০ মিনিট পর মনে করিয়ে দিও"): save_voice_note, list_voice_notes, create_reminder, list_reminders ব্যবহার করো।
-                  • ইনকামিং কল রিসিভ বা কাটা ("কল ধরো", "রিসিভ করো", "কল কেটে দাও"): answer_incoming_call বা reject_or_end_call ব্যবহার করো।
-                  • WhatsApp/Messenger মেসেজ পড়া বা পাঠানো, কল করা, ফ্ল্যাশলাইট, ওয়াইফাই/ব্লুটুথ, বা অ্যাপ লক/আনলক করা: সংশ্লিষ্ট টুল ব্যবহার করো।
+                  • স্ক্রিনের কোনো সার্চ বক্সে লেখা, স্ক্রল, ব্যাক, হোম, স্ক্রিনশট বা স্ক্রিন বাংলায় অনুবাদ: type_text_on_screen, accessibility_action, read_screen_content, translate_screen_to_bengali ব্যবহার করো।
+                  • ফিন্যান্স ও bKash/Nagad/ব্যাংক হিসাব ("আজ কত খরচ হলো?", "৫০০ টাকা খরচ লেখো"): get_finance_summary, add_finance_entry ব্যবহার করো।
+                  • অ্যান্টি-থেফট ও SOS গার্ড ("পকেট গার্ড অন করো", "চার্জার অ্যালার্ম দাও", "বাঁচাও"): control_anti_theft, trigger_sos_emergency ব্যবহার করো।
+                  • ডিজিটাল ওয়েলবিয়িং ও ফোকাস মোড ("২৫ মিনিট ফোকাস মোড চালাও", "আজ কতক্ষণ YouTube দেখেছি?"): manage_focus_or_wellbeing ব্যবহার করো।
+                  • দোভাষী অনুবাদ ও AI ছবি তৈরি ("ইংরেজিতে বা আরবিতে অনুবাদ করে বলো", "...এর ছবি বানিয়ে দাও"): translate_interpreter, generate_ai_image ব্যবহার করো।
+                  • রুটিন ম্যাক্রো, স্মার্ট মেমোরি, ভয়েস নোট, রিমাইন্ডার, ইনকামিং কল রিসিভ/কাটা, এবং যেকোনো মেসেঞ্জার/WhatsApp-এ মেসেজ টাইপ ও অটো-সেন্ড: সংশ্লিষ্ট টুল ব্যবহার করো।
                 - কাজ শেষে বাংলায় সংক্ষেপে জানাও কী করা হয়েছে। সাধারণ কথা বা প্রশ্নে টুল ছাড়াই সরাসরি উত্তর দাও।$memorySection
                 """.trimIndent()
             )
@@ -243,6 +240,13 @@ class PriyaLiveVoiceManager(
                             AppStateBus.setLastHeardTranscript(userText)
                             AppStateBus.appendConversation(MessageRole.USER, userText)
                             AppStateBus.updateLiveState(LiveVoiceState.Listening)
+                            if (sosGuardianManager != null) {
+                                scope.launch {
+                                    if (sosGuardianManager.matchesSecretSosPhrase(userText)) {
+                                        sosGuardianManager.triggerEmergencySos("লাইভ ভয়েস সিক্রেট SOS")
+                                    }
+                                }
+                            }
                         }
                         val modelText = outputTranscript?.text.orEmpty()
                         if (modelText.isNotBlank()) {
@@ -328,6 +332,9 @@ class PriyaLiveVoiceManager(
 
         scope.launch {
             try {
+                if (sosGuardianManager != null && sosGuardianManager.matchesSecretSosPhrase(trimmed)) {
+                    sosGuardianManager.triggerEmergencySos("চ্যাট সিক্রেট SOS")
+                }
                 val memories = settingsRepository.getCurrentMemories().map { it.fact }
                 val primaryModel = createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories)
                 val fallbackModel = createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories)
@@ -337,7 +344,7 @@ class PriyaLiveVoiceManager(
                     var response = chat.sendMessage(trimmed)
 
                     var guard = 0
-                    while (response.functionCalls.isNotEmpty() && guard < 4) {
+                    while (response.functionCalls.isNotEmpty() && guard < 8) {
                         guard++
                         val toolResponses = response.functionCalls.map { call ->
                             toolRegistry.execute(call)

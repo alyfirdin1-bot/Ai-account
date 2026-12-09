@@ -77,6 +77,7 @@ fun SettingsScreen(
     permissions: SystemPermissionsStatus,
     hasMicPermission: Boolean,
     hasContactsCallPermission: Boolean,
+    hasLocationPermission: Boolean,
     wakeWordServiceRunning: Boolean,
     onSelectVoice: (AssistantVoice) -> Unit,
     onTestVoice: (AssistantVoice) -> Unit,
@@ -88,9 +89,11 @@ fun SettingsScreen(
     onToggleCallerIdAnnounce: (Boolean) -> Unit,
     onRequestMicAndNotifPermissions: () -> Unit,
     onRequestCallContactsPermissions: () -> Unit,
+    onRequestLocationPermissions: () -> Unit,
     onOpenAccessibilitySettings: () -> Unit,
     onOpenNotificationSettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
+    onOpenUsageAccessSettings: () -> Unit,
     onRequestBatteryUnrestricted: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -461,6 +464,20 @@ fun SettingsScreen(
                         actionLabel = "সেটিংস খোলো",
                         onAction = onOpenOverlaySettings,
                         tag = "perm_overlay"
+                    )
+                    PermissionRow(
+                        title = "GPS লোকেশন ও Wi-Fi (SOS ও জিওফেন্স)",
+                        granted = hasLocationPermission,
+                        actionLabel = "অনুমতি দিন",
+                        onAction = onRequestLocationPermissions,
+                        tag = "perm_location"
+                    )
+                    PermissionRow(
+                        title = "Usage Access (স্ক্রিন টাইম ও ফোকাস গার্ড)",
+                        granted = permissions.usageStatsGranted,
+                        actionLabel = "সেটিংস খোলো",
+                        onAction = onOpenUsageAccessSettings,
+                        tag = "perm_usage_access"
                     )
                     PermissionRow(
                         title = "Battery Unrestricted (ব্যাকগ্রাউন্ড সচল)",

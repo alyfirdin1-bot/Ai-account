@@ -310,50 +310,162 @@ class DeviceController(private val context: Context) {
         message: String,
         appPreference: String? = null
     ): Result<String> {
-        val query = recipient.trim().lowercase()
-        val captured: CapturedMessage? = AppStateBus.capturedMessages.value.firstOrNull { msg ->
-            val senderMatch = msg.sender.lowercase().contains(query)
-            val appMatch = appPreference.isNullOrBlank() ||
-                msg.appLabel.lowercase().contains(appPreference.lowercase())
-            senderMatch && appMatch && msg.hasReplyAction
+        val cleanRecipient = recipient.trim()
+        val cleanMessage = message.trim()
+        if (cleanMessage.isEmpty()) {
+            return Result.failure(IllegalArgumentException("পাঠানোর জন্য কোনো মেসেজ পাওয়া যায়নি।"))
         }
 
-        if (captured != null) {
-            val res = sendNotificationReplyById(captured.id, message, isAutoReply = false)
-            if (res.isSuccess) {
-                return Result.success("${captured.sender}-কে ${captured.appLabel}-এ মেসেজ পাঠানো হয়েছে: \"$message\"")
+        val acc = PriyaAccessibilityService.instance
+        val query = cleanRecipient.lowercase()
+
+        // 1. If user is referring to the currently open chat screen or gave no recipient
+        val isCurrentChat = cleanRecipient.isEmpty() ||
+            query == "current" ||
+            query == "current_chat" ||
+            query == "this" ||
+            query.contains("এই চ্যাট")
+        if (isCurrentChat && acc != null) {
+            if (acc.typeAndSendMessageInCurrentScreen(cleanMessage)) {
+                return Result.success("বর্তমান চ্যাটে মেসেজ টাইপ করে পাঠানো হয়েছে: \"$cleanMessage\"")
             }
         }
 
-        // Fallback: open WhatsApp / Messenger share intent pre-filled with message
-        val preferMessenger = appPreference?.lowercase()?.contains("messenger") == true ||
-            appPreference?.contains("মেসেঞ্জার") == true
+        // 2. If a recent notification from this recipient exists, reply directly via RemoteInput
+        if (query.isNotEmpty()) {
+            val captured: CapturedMessage? = AppStateBus.capturedMessages.value.firstOrNull { msg ->
+                val senderMatch = msg.sender.lowercase().contains(query)
+                val appMatch = appPreference.isNullOrBlank() ||
+                    msg.appLabel.lowercase().contains(appPreference.lowercase())
+                senderMatch && appMatch && msg.hasReplyAction
+            }
 
+            if (captured != null) {
+                val res = sendNotificationReplyById(captured.id, cleanMessage, isAutoReply = false)
+                if (res.isSuccess) {
+                    return Result.success("${captured.sender}-কে ${captured.appLabel}-এ মেসেজ পাঠানো হয়েছে: \"$cleanMessage\"")
+                }
+            }
+        }
+
+        // 3. Resolve target messaging package
+        val prefLower = appPreference?.trim()?.lowercase().orEmpty()
+        val targetPkg = when {
+            prefLower.contains("messenger") || prefLower.contains("মেসেঞ্জার") ->
+                firstInstalledPackage(listOf("com.facebook.orca", "com.facebook.mlite"))
+            prefLower.contains("telegram") || prefLower.contains("টেলিগ্রাম") ->
+                firstInstalledPackage(listOf("org.telegram.messenger"))
+            prefLower.contains("whatsapp") || prefLower.contains("হোয়াটসঅ্যাপ") || prefLower.contains("হোয়াটসঅ্যাপ") ->
+                firstInstalledPackage(listOf("com.whatsapp", "com.whatsapp.w4b"))
+            prefLower.isNotEmpty() ->
+                resolveAppByQuery(appPreference!!)?.packageName
+            else ->
+                firstInstalledPackage(listOf("com.whatsapp", "com.whatsapp.w4b", "com.facebook.orca"))
+        }
+
+        val isWhatsApp = targetPkg == "com.whatsapp" || targetPkg == "com.whatsapp.w4b"
+
+        // 4. WhatsApp direct deep-link by phone/contact + automatic Send tap via Accessibility
+        if (isWhatsApp && cleanRecipient.isNotEmpty()) {
+            val rawNumber = if (cleanRecipient.any { it.isDigit() } && cleanRecipient.count { it.isDigit() } >= 6) {
+                cleanRecipient
+            } else {
+                lookupPhoneNumberByName(cleanRecipient)
+            }
+            val waPhone = normalizePhoneForWhatsApp(rawNumber)
+            if (!waPhone.isNullOrEmpty()) {
+                return try {
+                    val waIntent = Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://api.whatsapp.com/send?phone=$waPhone&text=${Uri.encode(cleanMessage)}")
+                    ).apply {
+                        setPackage(targetPkg)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(waIntent)
+                    if (acc != null) {
+                        acc.scheduleAutoSendForPrefilledChat(targetPkg!!, cleanMessage)
+                        Result.success("$cleanRecipient-কে WhatsApp-এ মেসেজ টাইপ ও সেন্ড করা হচ্ছে: \"$cleanMessage\"")
+                    } else {
+                        Result.success("$cleanRecipient-এর WhatsApp চ্যাটে মেসেজ লেখা হয়েছে (অটো-সেন্ডের জন্য Accessibility চালু করুন)।")
+                    }
+                } catch (e: Exception) {
+                    Log.w(TAG, "WhatsApp deep-link failed, falling back to in-app search", e)
+                    launchMessagingAppWithAutomation(targetPkg, cleanRecipient, cleanMessage, acc)
+                }
+            }
+        }
+
+        // 5. Open Messenger / WhatsApp / Telegram / any messaging app, search contact, type & send
+        if (targetPkg != null) {
+            return launchMessagingAppWithAutomation(targetPkg, cleanRecipient, cleanMessage, acc)
+        }
+
+        // 6. Final fallback: Android Share sheet
         return try {
-            val targetPkg = if (preferMessenger) "com.facebook.orca" else "com.whatsapp"
-            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+            val genericIntent = Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, message)
-                setPackage(targetPkg)
+                putExtra(Intent.EXTRA_TEXT, cleanMessage)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            if (sendIntent.resolveActivity(context.packageManager) != null) {
-                context.startActivity(sendIntent)
-                Result.success("$recipient-কে পাঠানোর জন্য মেসেজ প্রস্তুত করে অ্যাপ খোলা হয়েছে।")
-            } else {
-                val genericIntent = Intent(Intent.ACTION_SEND).apply {
-                    type = "text/plain"
-                    putExtra(Intent.EXTRA_TEXT, message)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(Intent.createChooser(genericIntent, "মেসেজ পাঠান").apply {
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                })
-                Result.success("মেসেজ পাঠানোর শেয়ার শিট খোলা হয়েছে।")
-            }
+            context.startActivity(Intent.createChooser(genericIntent, "মেসেজ পাঠান").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            })
+            Result.success("মেসেজ পাঠানোর শেয়ার শিট খোলা হয়েছে।")
         } catch (e: Exception) {
             Log.e(TAG, "Fallback send message failed", e)
             Result.failure(e)
+        }
+    }
+
+    private fun launchMessagingAppWithAutomation(
+        targetPkg: String,
+        recipient: String,
+        message: String,
+        acc: PriyaAccessibilityService?
+    ): Result<String> {
+        return try {
+            val launchIntent = context.packageManager.getLaunchIntentForPackage(targetPkg)
+            if (launchIntent != null) {
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
+                context.startActivity(launchIntent)
+                if (acc != null) {
+                    acc.scheduleOpenSearchTypeAndSend(targetPkg, recipient, message)
+                    Result.success("$recipient-কে মেসেজ টাইপ করে সেন্ড করা হচ্ছে: \"$message\"")
+                } else {
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_TEXT, message)
+                        setPackage(targetPkg)
+                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    if (sendIntent.resolveActivity(context.packageManager) != null) {
+                        context.startActivity(sendIntent)
+                    }
+                    Result.success("অ্যাপ খোলা হয়েছে। সরাসরি টাইপ ও সেন্ড করতে Accessibility চালু করুন।")
+                }
+            } else {
+                Result.failure(IllegalStateException("নির্বাচিত মেসেজিং অ্যাপটি চালু করা যায়নি।"))
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Automated messaging launch failed", e)
+            Result.failure(e)
+        }
+    }
+
+    private fun firstInstalledPackage(candidates: List<String>): String? {
+        return candidates.firstOrNull { pkg ->
+            context.packageManager.getLaunchIntentForPackage(pkg) != null
+        }
+    }
+
+    private fun normalizePhoneForWhatsApp(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val digits = raw.filter { it.isDigit() }
+        if (digits.length < 7) return null
+        return when {
+            digits.length == 11 && digits.startsWith("01") -> "88$digits"
+            else -> digits
         }
     }
 

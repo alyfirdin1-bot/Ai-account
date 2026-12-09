@@ -2,27 +2,38 @@ package com.example.ai
 
 import android.content.Context
 import android.util.Log
+import com.example.automation.SmartAutomationManager
 import com.example.data.AppStateBus
 import com.example.data.AssistantSettingsRepository
+import com.example.data.FinanceTransaction
+import com.example.data.FinanceType
+import com.example.data.ImageGenUiState
+import com.example.data.InterpreterLanguage
 import com.example.data.MessageRole
 import com.example.device.DeviceController
 import com.example.device.PriyaCallManager
 import com.example.device.ReminderScheduler
+import com.example.security.AntiTheftManager
+import com.example.security.FocusGuardManager
+import com.example.security.SosGuardianManager
 import com.example.service.PriyaAccessibilityService
 import com.google.firebase.ai.type.FunctionCallPart
 import com.google.firebase.ai.type.FunctionDeclaration
 import com.google.firebase.ai.type.FunctionResponsePart
 import com.google.firebase.ai.type.Schema
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 private const val TAG = "AssistantTools"
 
@@ -31,7 +42,19 @@ class AssistantToolRegistry(
     private val settingsRepository: AssistantSettingsRepository,
     private val deviceController: DeviceController = DeviceController(context),
     private val reminderScheduler: ReminderScheduler = ReminderScheduler(context),
-    private val callManager: PriyaCallManager = PriyaCallManager(context, settingsRepository)
+    private val callManager: PriyaCallManager = PriyaCallManager(context, settingsRepository),
+    private val antiTheftManager: AntiTheftManager = AntiTheftManager(context),
+    private val sosGuardianManager: SosGuardianManager = SosGuardianManager(
+        context, settingsRepository, deviceController, antiTheftManager
+    ),
+    private val focusGuardManager: FocusGuardManager = FocusGuardManager(
+        context, settingsRepository, deviceController
+    ),
+    private val smartAutomationManager: SmartAutomationManager = SmartAutomationManager(
+        context, settingsRepository, deviceController, sosGuardianManager
+    ),
+    private val advancedAiService: PriyaAdvancedAiService = PriyaAdvancedAiService(context),
+    private val imageGenerator: PriyaImageGenerator = PriyaImageGenerator(context)
 ) {
 
     val declarations: List<FunctionDeclaration> = listOf(
@@ -47,7 +70,7 @@ class AssistantToolRegistry(
             description = "Exits the currently open app, goes back, opens recent apps switcher, or closes the foreground app from Recents.",
             parameters = mapOf(
                 "mode" to Schema.string(
-                    description = "One of: 'exit_home' (leave app to home screen), 'close_recents' (close foreground app via Recents), 'go_back' (navigate back), 'open_recents' (show recent apps)."
+                    description = "One of: 'exit_home', 'close_recents', 'go_back', 'open_recents'."
                 )
             )
         ),
@@ -67,30 +90,46 @@ class AssistantToolRegistry(
             description = "Types text into an input/search box on the currently visible screen and optionally submits/searches.",
             parameters = mapOf(
                 "text" to Schema.string(description = "The text to type."),
-                "field_hint" to Schema.string(description = "Optional hint or label of the target input box (e.g. 'search', 'message')."),
+                "field_hint" to Schema.string(description = "Optional hint or label of the target input box."),
                 "submit" to Schema.boolean(description = "True to press Enter/Search after typing.")
             ),
             optionalParameters = listOf("field_hint", "submit")
         ),
         FunctionDeclaration(
+            name = "inspect_interactive_ui",
+            description = "Autonomous UI Agent inspector: waits briefly and lists all visible clickable buttons, input boxes, and their screen percentage coordinates @(x%,y%) so you can decide what to tap or type next.",
+            parameters = mapOf(
+                "wait_ms" to Schema.integer(description = "Optional delay in ms before reading screen (default 500ms after opening an app).")
+            ),
+            optionalParameters = listOf("wait_ms")
+        ),
+        FunctionDeclaration(
+            name = "tap_screen_coordinates",
+            description = "Autonomous UI Agent tapper: taps any exact screen location by percentage coordinates (x_percent 1-99, y_percent 1-99) obtained from inspect_interactive_ui.",
+            parameters = mapOf(
+                "x_percent" to Schema.integer(description = "Horizontal screen percentage 1-99."),
+                "y_percent" to Schema.integer(description = "Vertical screen percentage 1-99.")
+            )
+        ),
+        FunctionDeclaration(
             name = "read_screen_content",
-            description = "Reads the visible text, buttons, and currently open app name from the device screen so the assistant knows what is on screen.",
+            description = "Reads the visible text, buttons, and currently open app name from the device screen.",
             parameters = emptyMap()
         ),
         FunctionDeclaration(
             name = "translate_screen_to_bengali",
-            description = "Reads text currently visible on the device screen so it can be translated into natural Bengali for the user.",
+            description = "Reads text currently visible on the device screen so it can be translated into natural Bengali.",
             parameters = emptyMap()
         ),
         FunctionDeclaration(
             name = "send_message",
-            description = "Sends a message or reply to a contact on WhatsApp or Messenger.",
+            description = "Types and automatically sends a message in WhatsApp, Messenger, Telegram, or the currently open chat screen.",
             parameters = mapOf(
-                "recipient" to Schema.string(description = "Recipient name (e.g. Karim, রহিম)."),
-                "message" to Schema.string(description = "The message body to send."),
-                "app" to Schema.string(description = "Target messaging app, e.g. whatsapp or messenger.")
+                "message" to Schema.string(description = "The message body to type and send."),
+                "recipient" to Schema.string(description = "Recipient contact name or phone number, or 'current' if already inside chat."),
+                "app" to Schema.string(description = "Target messaging app, e.g. whatsapp, messenger, telegram.")
             ),
-            optionalParameters = listOf("app")
+            optionalParameters = listOf("recipient", "app")
         ),
         FunctionDeclaration(
             name = "make_call",
@@ -118,7 +157,7 @@ class AssistantToolRegistry(
         ),
         FunctionDeclaration(
             name = "control_connectivity",
-            description = "Controls Wi-Fi or Bluetooth settings (on/off or opens the quick toggle panel).",
+            description = "Controls Wi-Fi or Bluetooth settings.",
             parameters = mapOf(
                 "target" to Schema.string(description = "Either 'wifi' or 'bluetooth'."),
                 "turn_on" to Schema.boolean(description = "True to turn on, false to turn off.")
@@ -147,7 +186,7 @@ class AssistantToolRegistry(
         ),
         FunctionDeclaration(
             name = "run_routine_macro",
-            description = "Runs a multi-step routine macro mode: 'office' (অফিস মোড), 'night' (নাইট মোড), 'driving' (ড্রাইভিং মোড), or 'meeting' (মিটিং মোড).",
+            description = "Runs a multi-step routine macro mode: 'office', 'night', 'driving', or 'meeting'.",
             parameters = mapOf(
                 "macro" to Schema.string(description = "Routine mode key: 'office', 'night', 'driving', or 'meeting'.")
             )
@@ -175,7 +214,7 @@ class AssistantToolRegistry(
             name = "save_voice_note",
             description = "Saves a voice note, shopping list, or quick memo dictated by the user.",
             parameters = mapOf(
-                "title" to Schema.string(description = "Short title of the note (e.g. 'বাজারের তালিকা')."),
+                "title" to Schema.string(description = "Short title of the note."),
                 "content" to Schema.string(description = "Full content of the note.")
             )
         ),
@@ -189,7 +228,7 @@ class AssistantToolRegistry(
             description = "Creates a timed reminder notification after a specified number of minutes.",
             parameters = mapOf(
                 "title" to Schema.string(description = "What to remind the user about."),
-                "minutes_from_now" to Schema.integer(description = "Delay in minutes from now (e.g., 10, 30, 60).")
+                "minutes_from_now" to Schema.integer(description = "Delay in minutes from now.")
             )
         ),
         FunctionDeclaration(
@@ -199,27 +238,80 @@ class AssistantToolRegistry(
         ),
         FunctionDeclaration(
             name = "accessibility_action",
-            description = "Performs screen automation via AccessibilityService: scroll, swipe, click any button/text on screen, go back/home, open notifications/quick settings, take screenshot, or lock screen.",
+            description = "Performs screen automation: scroll_down, scroll_up, swipe_left, swipe_right, click_text, go_back, go_home, notifications, quick_settings, recents, screenshot, lock_screen.",
             parameters = mapOf(
-                "action" to Schema.string(
-                    description = "One of: scroll_down, scroll_up, swipe_left, swipe_right, click_text, go_back, go_home, notifications, quick_settings, recents, screenshot, lock_screen"
-                ),
+                "action" to Schema.string(description = "Action name."),
                 "target_text" to Schema.string(description = "Visible text or button label to click when action is click_text.")
             ),
             optionalParameters = listOf("target_text")
         ),
         FunctionDeclaration(
             name = "lock_app",
-            description = "Locks or unlocks an Android app with Smart App Lock (e.g. 'হোয়াটসঅ্যাপ লক করে দাও').",
+            description = "Locks or unlocks an Android app with Smart App Lock.",
             parameters = mapOf(
                 "app_name" to Schema.string(description = "App name to lock or unlock."),
-                "should_lock" to Schema.boolean(description = "True to lock the app, false to unlock it.")
+                "should_lock" to Schema.boolean(description = "True to lock, false to unlock.")
             )
         ),
         FunctionDeclaration(
             name = "read_recent_messages",
             description = "Reads the latest incoming WhatsApp and Messenger notifications captured on the phone.",
             parameters = emptyMap()
+        ),
+        FunctionDeclaration(
+            name = "get_finance_summary",
+            description = "Summarizes user's today and total income/expense (including auto-tracked bKash, Nagad, Rocket, Bank notifications).",
+            parameters = emptyMap()
+        ),
+        FunctionDeclaration(
+            name = "add_finance_entry",
+            description = "Adds a manual income or expense transaction in BDT.",
+            parameters = mapOf(
+                "type" to Schema.string(description = "Either 'income' or 'expense'."),
+                "amount_bdt" to Schema.double(description = "Amount in BDT Taka."),
+                "title" to Schema.string(description = "Short title/reason (e.g. 'বাজার', 'বেতন')."),
+                "provider" to Schema.string(description = "Optional provider: 'Cash', 'bKash', 'Nagad', 'Bank'.")
+            ),
+            optionalParameters = listOf("provider")
+        ),
+        FunctionDeclaration(
+            name = "control_anti_theft",
+            description = "Arms, disarms, or silences Anti-Theft Pocket Guard, Charger Unplug Alarm, or Motion Pickup Guard.",
+            parameters = mapOf(
+                "mode" to Schema.string(description = "One of: 'pocket_on', 'pocket_off', 'charger_on', 'charger_off', 'motion_on', 'motion_off', 'stop_all'."),
+            )
+        ),
+        FunctionDeclaration(
+            name = "trigger_sos_emergency",
+            description = "Triggers Voice SOS Emergency Guardian: sends live GPS location message, turns on torch/siren, and calls emergency contact.",
+            parameters = mapOf(
+                "reason" to Schema.string(description = "Reason or emergency context.")
+            ),
+            optionalParameters = listOf("reason")
+        ),
+        FunctionDeclaration(
+            name = "manage_focus_or_wellbeing",
+            description = "Starts a Focus Pomodoro session for N minutes, stops focus mode, or returns today's app screen-time summary.",
+            parameters = mapOf(
+                "action" to Schema.string(description = "One of: 'start_focus', 'stop_focus', 'check_usage'."),
+                "minutes" to Schema.integer(description = "Duration in minutes for start_focus (default 25).")
+            ),
+            optionalParameters = listOf("minutes")
+        ),
+        FunctionDeclaration(
+            name = "translate_interpreter",
+            description = "Translates text into a target language ('bn', 'en', 'ar', 'hi', 'ms') and speaks it aloud.",
+            parameters = mapOf(
+                "text" to Schema.string(description = "Phrase or sentence to translate."),
+                "target_lang" to Schema.string(description = "Target language code: 'bn', 'en', 'ar', 'hi', or 'ms'.")
+            )
+        ),
+        FunctionDeclaration(
+            name = "generate_ai_image",
+            description = "Generates an AI image using Gemini Nano Banana 2.1 from the user's description and saves/shows it in Smart Hub.",
+            parameters = mapOf(
+                "prompt" to Schema.string(description = "Detailed English/Bengali visual description of the image to generate.")
+            )
         )
     )
 
@@ -242,10 +334,7 @@ class AssistantToolRegistry(
                     val mode = call.argString("mode").lowercase()
                     val service = PriyaAccessibilityService.instance
                     if (service == null) {
-                        resultPayload(
-                            false,
-                            "অ্যাপ বন্ধ বা বের হতে Accessibility সার্ভিস চালু থাকা প্রয়োজন।"
-                        )
+                        resultPayload(false, "অ্যাপ বন্ধ বা বের হতে Accessibility সার্ভিস চালু থাকা প্রয়োজন।")
                     } else {
                         val (ok, msg) = when (mode) {
                             "close_recents" -> service.closeCurrentAppFromRecents() to "বর্তমান অ্যাপটি ক্লোজ করা হয়েছে।"
@@ -276,10 +365,33 @@ class AssistantToolRegistry(
                     } else {
                         val ok = service.typeTextIntoScreen(text, hint, submit)
                         logToolBadge("স্ক্রিনে লেখা: $text")
-                        resultPayload(
-                            ok,
-                            if (ok) "'$text' লেখা হয়েছে।" else "স্ক্রিনে লেখার মতো কোনো ইনপুট বক্স পাওয়া যায়নি।"
-                        )
+                        resultPayload(ok, if (ok) "'$text' লেখা হয়েছে।" else "স্ক্রিনে লেখার মতো ইনপুট বক্স পাওয়া যায়নি।")
+                    }
+                }
+
+                "inspect_interactive_ui" -> {
+                    val waitMs = (call.argInt("wait_ms") ?: 500).coerceIn(0, 3000)
+                    if (waitMs > 0) delay(waitMs.toLong())
+                    val service = PriyaAccessibilityService.instance
+                    if (service == null) {
+                        resultPayload(false, "UI এজেন্ট চালাতে Accessibility সার্ভিস চালু করুন।")
+                    } else {
+                        val uiTree = service.inspectInteractiveUiElements()
+                        logToolBadge("UI ইন্সপেক্ট")
+                        resultPayload(true, uiTree)
+                    }
+                }
+
+                "tap_screen_coordinates" -> {
+                    val x = call.argInt("x_percent") ?: 50
+                    val y = call.argInt("y_percent") ?: 50
+                    val service = PriyaAccessibilityService.instance
+                    if (service == null) {
+                        resultPayload(false, "ট্যাপ করতে Accessibility সার্ভিস চালু করুন।")
+                    } else {
+                        val ok = service.tapCoordinatesPercent(x, y)
+                        logToolBadge("স্ক্রিন ট্যাপ ($x%, $y%)")
+                        resultPayload(ok, if (ok) "স্ক্রিনের ($x%, $y%) পজিশনে ট্যাপ করা হয়েছে।" else "ট্যাপ করা যায়নি।")
                     }
                 }
 
@@ -302,10 +414,7 @@ class AssistantToolRegistry(
                         val rawScreen = service.readScreenSummary(maxItems = 45)
                         AppStateBus.setLastVisionResult(rawScreen)
                         logToolBadge("স্ক্রিন অনুবাদ")
-                        resultPayload(
-                            true,
-                            "স্ক্রিনের টেক্সট নিচে দেওয়া হলো; এগুলো ইউজারকে সহজ ও সুন্দর বাংলায় অনুবাদ করে শোনাও:\n$rawScreen"
-                        )
+                        resultPayload(true, "স্ক্রিনের টেক্সট বাংলায় অনুবাদ করে শোনাও:\n$rawScreen")
                     }
                 }
 
@@ -314,7 +423,7 @@ class AssistantToolRegistry(
                     val message = call.argString("message")
                     val app = call.argString("app").ifBlank { null }
                     val res = deviceController.sendMessageToRecipient(recipient, message, app)
-                    logToolBadge("মেসেজ -> $recipient")
+                    logToolBadge("মেসেজ -> ${recipient.ifBlank { "বর্তমান চ্যাট" }}")
                     resultPayload(res.isSuccess, res.getOrElse { it.message ?: "মেসেজ পাঠানো যায়নি" })
                 }
 
@@ -366,7 +475,7 @@ class AssistantToolRegistry(
                     val seconds = call.argInt("seconds")
                     val label = call.argString("label").ifBlank { null }
                     val res = deviceController.setAlarmOrTimer(type, hour, minute, seconds, label)
-                    logToolBadge(if (type.contains("timer", ignoreCase = true)) "টাইমার সেট" else "অ্যালার্ম সেট")
+                    logToolBadge(if (type.contains("timer", true)) "টাইমার সেট" else "অ্যালার্ম সেট")
                     resultPayload(res.isSuccess, res.getOrElse { it.message ?: "অ্যালার্ম/টাইমার সেট করা যায়নি" })
                 }
 
@@ -379,9 +488,8 @@ class AssistantToolRegistry(
 
                 "save_memory" -> {
                     val fact = call.argString("fact").trim()
-                    if (fact.isEmpty()) {
-                        resultPayload(false, "মনে রাখার জন্য কোনো তথ্য পাওয়া যায়নি।")
-                    } else {
+                    if (fact.isEmpty()) resultPayload(false, "মনে রাখার তথ্য খালি।")
+                    else {
                         settingsRepository.addMemory(fact)
                         logToolBadge("মেমোরি সেভ")
                         resultPayload(true, "মনে রেখেছি: $fact")
@@ -390,9 +498,8 @@ class AssistantToolRegistry(
 
                 "recall_memories" -> {
                     val memories = settingsRepository.getCurrentMemories()
-                    if (memories.isEmpty()) {
-                        resultPayload(true, "এখনো কোনো স্মার্ট মেমোরি সেভ করা নেই।")
-                    } else {
+                    if (memories.isEmpty()) resultPayload(true, "এখনো কোনো স্মার্ট মেমোরি সেভ করা নেই।")
+                    else {
                         val listText = memories.joinToString("\n") { "• ${it.fact}" }
                         logToolBadge("মেমোরি দেখা (${memories.size})")
                         resultPayload(true, "আপনার সংরক্ষিত তথ্য:\n$listText")
@@ -401,11 +508,9 @@ class AssistantToolRegistry(
 
                 "delete_memory" -> {
                     val query = call.argString("query").trim().lowercase()
-                    val memories = settingsRepository.getCurrentMemories()
-                    val match = memories.firstOrNull { it.fact.lowercase().contains(query) }
-                    if (match == null) {
-                        resultPayload(false, "'$query' এর সাথে মিলে এমন কোনো মেমোরি পাওয়া যায়নি।")
-                    } else {
+                    val match = settingsRepository.getCurrentMemories().firstOrNull { it.fact.lowercase().contains(query) }
+                    if (match == null) resultPayload(false, "'$query' এর সাথে মিলে এমন মেমোরি পাওয়া যায়নি।")
+                    else {
                         settingsRepository.deleteMemory(match.id)
                         logToolBadge("মেমোরি মুছে ফেলা")
                         resultPayload(true, "ভুলে গিয়েছি: ${match.fact}")
@@ -415,9 +520,8 @@ class AssistantToolRegistry(
                 "save_voice_note" -> {
                     val title = call.argString("title").ifBlank { "ভয়েস নোট" }
                     val content = call.argString("content").trim()
-                    if (content.isEmpty()) {
-                        resultPayload(false, "নোটের বিষয়বস্তু খালি।")
-                    } else {
+                    if (content.isEmpty()) resultPayload(false, "নোটের বিষয়বস্তু খালি।")
+                    else {
                         settingsRepository.addVoiceNote(title, content)
                         logToolBadge("নোট সেভ: $title")
                         resultPayload(true, "'$title' নোটটি সেভ করা হয়েছে।")
@@ -426,9 +530,8 @@ class AssistantToolRegistry(
 
                 "list_voice_notes" -> {
                     val notes = settingsRepository.getCurrentNotes().take(8)
-                    if (notes.isEmpty()) {
-                        resultPayload(true, "কোনো ভয়েস নোট সেভ করা নেই।")
-                    } else {
+                    if (notes.isEmpty()) resultPayload(true, "কোনো ভয়েস নোট সেভ করা নেই।")
+                    else {
                         val summary = notes.joinToString("\n") { "• ${it.title}: ${it.content}" }
                         logToolBadge("নোটস (${notes.size})")
                         resultPayload(true, summary)
@@ -447,13 +550,10 @@ class AssistantToolRegistry(
 
                 "list_reminders" -> {
                     val reminders = settingsRepository.getCurrentReminders().filterNot { it.isCompleted }.take(8)
-                    if (reminders.isEmpty()) {
-                        resultPayload(true, "কোনো আসন্ন রিমাইন্ডার নেই।")
-                    } else {
+                    if (reminders.isEmpty()) resultPayload(true, "কোনো আসন্ন রিমাইন্ডার নেই।")
+                    else {
                         val fmt = SimpleDateFormat("hh:mm a", Locale.getDefault())
-                        val text = reminders.joinToString("\n") {
-                            "• ${it.title} (${fmt.format(Date(it.triggerAtMillis))})"
-                        }
+                        val text = reminders.joinToString("\n") { "• ${it.title} (${fmt.format(Date(it.triggerAtMillis))})" }
                         logToolBadge("রিমাইন্ডার (${reminders.size})")
                         resultPayload(true, text)
                     }
@@ -464,10 +564,7 @@ class AssistantToolRegistry(
                     val targetText = call.argString("target_text")
                     val service = PriyaAccessibilityService.instance
                     if (service == null) {
-                        resultPayload(
-                            false,
-                            "অ্যাক্সেসিবিলিটি সার্ভিস চালু নেই। অনুগ্রহ করে সেটিংস থেকে Priya AI Accessibility অন করুন।"
-                        )
+                        resultPayload(false, "অ্যাক্সেসিবিলিটি সার্ভিস চালু নেই।")
                     } else {
                         val (ok, msg) = when (action) {
                             "scroll_down" -> service.performScroll(down = true) to "নিচে স্ক্রল করা হয়েছে।"
@@ -483,14 +580,8 @@ class AssistantToolRegistry(
                             "notifications" -> service.openNotificationsPanel() to "নোটিফিকেশন প্যানেল খোলা হয়েছে।"
                             "quick_settings" -> service.openQuickSettings() to "কুইক সেটিংস খোলা হয়েছে।"
                             "recents" -> service.openRecents() to "রিসেন্ট অ্যাপস খোলা হয়েছে।"
-                            "screenshot" -> {
-                                val taken = service.takeScreenshotGlobal()
-                                taken to if (taken) "স্ক্রিনশট নেওয়া হয়েছে।" else "এই ডিভাইসে স্ক্রিনশট নেওয়া যায়নি।"
-                            }
-                            "lock_screen" -> {
-                                val locked = service.lockScreenGlobal()
-                                locked to if (locked) "ফোন লক করা হয়েছে।" else "স্ক্রিন লক করা যায়নি।"
-                            }
+                            "screenshot" -> service.takeScreenshotGlobal() to "স্ক্রিনশট নেওয়া হয়েছে।"
+                            "lock_screen" -> service.lockScreenGlobal() to "ফোন লক করা হয়েছে।"
                             else -> false to "অজানা অ্যাকশন: $action"
                         }
                         logToolBadge("স্ক্রিন অ্যাকশন: $action")
@@ -502,15 +593,10 @@ class AssistantToolRegistry(
                     val appName = call.argString("app_name")
                     val shouldLock = call.argBoolean("should_lock", true)
                     val target = deviceController.resolveAppByQuery(appName)
-                    if (target == null) {
-                        resultPayload(false, "'$appName' অ্যাপটি খুঁজে পাওয়া যায়নি।")
-                    } else {
+                    if (target == null) resultPayload(false, "'$appName' অ্যাপটি পাওয়া যায়নি।")
+                    else {
                         settingsRepository.setPackageLocked(target.packageName, shouldLock)
-                        val msg = if (shouldLock) {
-                            "${target.appName} স্মার্ট অ্যাপ লক দ্বারা সুরক্ষিত করা হয়েছে।"
-                        } else {
-                            "${target.appName} থেকে অ্যাপ লক সরানো হয়েছে।"
-                        }
+                        val msg = if (shouldLock) "${target.appName} লক করা হয়েছে।" else "${target.appName} আনলক করা হয়েছে।"
                         logToolBadge(if (shouldLock) "লক: ${target.appName}" else "আনলক: ${target.appName}")
                         resultPayload(true, msg)
                     }
@@ -518,14 +604,128 @@ class AssistantToolRegistry(
 
                 "read_recent_messages" -> {
                     val recent = AppStateBus.capturedMessages.value.take(5)
-                    if (recent.isEmpty()) {
-                        resultPayload(true, "সাম্প্রতিক কোনো নতুন WhatsApp বা Messenger মেসেজ নেই।")
-                    } else {
-                        val summary = recent.joinToString("\n") {
-                            "${it.appLabel} - ${it.sender}: ${it.text}"
-                        }
+                    if (recent.isEmpty()) resultPayload(true, "সাম্প্রতিক কোনো নতুন WhatsApp বা Messenger মেসেজ নেই।")
+                    else {
+                        val summary = recent.joinToString("\n") { "${it.appLabel} - ${it.sender}: ${it.text}" }
                         logToolBadge("মেসেজ পড়া হয়েছে (${recent.size})")
                         resultPayload(true, summary)
+                    }
+                }
+
+                "get_finance_summary" -> {
+                    val txs = settingsRepository.getCurrentFinance()
+                    val income = txs.filter { it.type == FinanceType.INCOME }.sumOf { it.amountBdt }
+                    val expense = txs.filter { it.type == FinanceType.EXPENSE }.sumOf { it.amountBdt }
+                    val recent = txs.take(5).joinToString("\n") {
+                        val sign = if (it.type == FinanceType.INCOME) "+" else "-"
+                        "• ${it.provider}: $sign${it.amountBdt.toInt()} টাকা (${it.title})"
+                    }
+                    logToolBadge("ফিন্যান্স রিপোর্ট")
+                    resultPayload(
+                        true,
+                        "মোট আয়: ${income.toInt()} টাকা, মোট খরচ: ${expense.toInt()} টাকা।\nসাম্প্রতিক:\n${recent.ifBlank { "কোনো লেনদেন নেই" }}"
+                    )
+                }
+
+                "add_finance_entry" -> {
+                    val typeStr = call.argString("type").lowercase()
+                    val amount = call.argDouble("amount_bdt") ?: 0.0
+                    val title = call.argString("title").ifBlank { "হিসাব" }
+                    val provider = call.argString("provider").ifBlank { "Manual" }
+                    if (amount <= 0.0) {
+                        resultPayload(false, "সঠিক টাকার পরিমাণ পাওয়া যায়নি।")
+                    } else {
+                        val type = if (typeStr.contains("income") || typeStr.contains("আয়")) FinanceType.INCOME else FinanceType.EXPENSE
+                        settingsRepository.addFinanceTransaction(
+                            FinanceTransaction(
+                                id = UUID.randomUUID().toString(),
+                                type = type,
+                                amountBdt = amount,
+                                provider = provider,
+                                title = title,
+                                note = "ভয়েস এন্ট্রি"
+                            )
+                        )
+                        logToolBadge("হিসাব সেভ: ${amount.toInt()}৳")
+                        resultPayload(true, "${title}-এর জন্য ${amount.toInt()} টাকা (${if (type == FinanceType.INCOME) "আয়" else "খরচ"}) সেভ হয়েছে।")
+                    }
+                }
+
+                "control_anti_theft" -> {
+                    val mode = call.argString("mode").lowercase()
+                    val msg = when (mode) {
+                        "pocket_on" -> antiTheftManager.setPocketGuard(true)
+                        "pocket_off" -> antiTheftManager.setPocketGuard(false)
+                        "charger_on" -> antiTheftManager.setChargerGuard(true)
+                        "charger_off" -> antiTheftManager.setChargerGuard(false)
+                        "motion_on" -> antiTheftManager.setMotionGuard(true)
+                        "motion_off" -> antiTheftManager.setMotionGuard(false)
+                        else -> {
+                            antiTheftManager.stopAlarmAndDisarmAll()
+                            "সব অ্যান্টি-থেফট অ্যালার্ম বন্ধ করা হয়েছে।"
+                        }
+                    }
+                    logToolBadge("অ্যান্টি-থেফট: $mode")
+                    resultPayload(true, msg)
+                }
+
+                "trigger_sos_emergency" -> {
+                    val reason = call.argString("reason").ifBlank { "ভয়েস SOS কমান্ড" }
+                    sosGuardianManager.triggerEmergencySos(reason)
+                    logToolBadge("SOS ইমার্জেন্সি!")
+                    resultPayload(true, "জরুরি SOS সক্রিয় করা হয়েছে! আপনার লোকেশনসহ বার্তা ও অ্যালার্ট পাঠানো হচ্ছে।")
+                }
+
+                "manage_focus_or_wellbeing" -> {
+                    val action = call.argString("action").lowercase()
+                    when (action) {
+                        "start_focus" -> {
+                            val mins = (call.argInt("minutes") ?: 25).coerceIn(5, 240)
+                            val curSettings = settingsRepository.getCurrentSettings()
+                            val blocked = curSettings.focusBlockedPackages.ifEmpty {
+                                deviceController.getInstalledLaunchableApps()
+                                    .filter { app ->
+                                        val p = app.packageName.lowercase()
+                                        p.contains("facebook") || p.contains("youtube") || p.contains("instagram") || p.contains("tiktok")
+                                    }.map { it.packageName }.toSet()
+                            }
+                            settingsRepository.setFocusSession(true, System.currentTimeMillis() + mins * 60_000L, blocked)
+                            logToolBadge("ফোকাস মোড ($mins মি.)")
+                            resultPayload(true, "$mins মিনিটের ফোকাস মোড চালু হয়েছে। বিনোদন অ্যাপ এখন নিয়ন্ত্রিত থাকবে।")
+                        }
+                        "stop_focus" -> {
+                            settingsRepository.setFocusSession(false, 0L)
+                            logToolBadge("ফোকাস মোড বন্ধ")
+                            resultPayload(true, "ফোকাস মোড বন্ধ করা হয়েছে।")
+                        }
+                        else -> {
+                            val stats = focusGuardManager.getTopSocialAndLimitedAppStats().take(6)
+                            val summary = if (stats.isEmpty()) "আজকের স্ক্রিন টাইম ডাটা পাওয়া যায়নি।"
+                            else stats.joinToString("\n") { "• ${it.appName}: ${it.usedMinutesToday} মিনিট" }
+                            logToolBadge("স্ক্রিন টাইম")
+                            resultPayload(true, "আজকের অ্যাপ ব্যবহারের হিসাব:\n$summary")
+                        }
+                    }
+                }
+
+                "translate_interpreter" -> {
+                    val text = call.argString("text")
+                    val targetCode = call.argString("target_lang").lowercase()
+                    val targetLang = InterpreterLanguage.entries.firstOrNull { it.code == targetCode }
+                        ?: InterpreterLanguage.ENGLISH
+                    val translated = advancedAiService.translateForInterpreter(text, InterpreterLanguage.BENGALI, targetLang)
+                    logToolBadge("দোভাষী -> ${targetLang.labelBn}")
+                    resultPayload(true, translated)
+                }
+
+                "generate_ai_image" -> {
+                    val prompt = call.argString("prompt")
+                    val state = imageGenerator.generateImage(prompt)
+                    logToolBadge("AI ছবি তৈরি")
+                    when (state) {
+                        is ImageGenUiState.Success -> resultPayload(true, "ছবি তৈরি সম্পন্ন হয়েছে এবং স্মার্ট হাবে দেখানো হচ্ছে। ক্যাপশন: ${state.captionBn}")
+                        is ImageGenUiState.Error -> resultPayload(false, state.message)
+                        else -> resultPayload(false, "ছবি তৈরি করা যায়নি।")
                     }
                 }
 
@@ -560,4 +760,7 @@ class AssistantToolRegistry(
 
     private fun FunctionCallPart.argInt(key: String): Int? =
         args[key]?.jsonPrimitive?.intOrNull
+
+    private fun FunctionCallPart.argDouble(key: String): Double? =
+        args[key]?.jsonPrimitive?.doubleOrNull
 }

@@ -119,6 +119,9 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
     val memories by viewModel.memories.collectAsStateWithLifecycle()
     val voiceNotes by viewModel.voiceNotes.collectAsStateWithLifecycle()
     val reminders by viewModel.reminders.collectAsStateWithLifecycle()
+    val financeTransactions by viewModel.financeTransactions.collectAsStateWithLifecycle()
+    val intruderLogs by viewModel.intruderLogs.collectAsStateWithLifecycle()
+    val smartRules by viewModel.smartRules.collectAsStateWithLifecycle()
     val liveState by viewModel.liveState.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val capturedMessages by viewModel.capturedMessages.collectAsStateWithLifecycle()
@@ -127,6 +130,19 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
     val floatingOrbVisible by viewModel.floatingOrbVisible.collectAsStateWithLifecycle()
     val isVisionBusy by viewModel.isVisionBusy.collectAsStateWithLifecycle()
     val lastVisionResult by viewModel.lastVisionResult.collectAsStateWithLifecycle()
+    val isDocBusy by viewModel.isDocBusy.collectAsStateWithLifecycle()
+    val lastDocumentScan by viewModel.lastDocumentScan.collectAsStateWithLifecycle()
+    val imageGenState by viewModel.imageGenState.collectAsStateWithLifecycle()
+    val interpreterTurns by viewModel.interpreterTurns.collectAsStateWithLifecycle()
+    val isInterpreterBusy by viewModel.isInterpreterBusy.collectAsStateWithLifecycle()
+    val isRecordingMeeting by viewModel.isRecordingMeeting.collectAsStateWithLifecycle()
+    val meetingElapsedSeconds by viewModel.meetingElapsedSeconds.collectAsStateWithLifecycle()
+    val isMeetingBusy by viewModel.isMeetingBusy.collectAsStateWithLifecycle()
+    val lastMeetingSummary by viewModel.lastMeetingSummary.collectAsStateWithLifecycle()
+    val antiTheftState by viewModel.antiTheftState.collectAsStateWithLifecycle()
+    val sosActiveMessage by viewModel.sosActiveMessage.collectAsStateWithLifecycle()
+    val appUsageStats by viewModel.appUsageStats.collectAsStateWithLifecycle()
+    val currentWifiSsid by viewModel.currentWifiSsid.collectAsStateWithLifecycle()
     val incomingCallerLabel by viewModel.incomingCallerLabel.collectAsStateWithLifecycle()
     val isTextBusy by viewModel.isTextBusy.collectAsStateWithLifecycle()
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
@@ -187,6 +203,19 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
         }
     }
 
+    var hasLocationPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+
+    val locationLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        hasLocationPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        viewModel.refreshWellbeingAndAutomation()
+    }
+
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -195,8 +224,13 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
                 hasCallContactsPermission = checkCallAndContactsGranted()
+                hasLocationPermission = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.ACCESS_FINE_LOCATION
+                ) == PackageManager.PERMISSION_GRANTED
                 viewModel.onCallPermissionsGranted()
                 viewModel.refreshSystemPermissions()
+                viewModel.refreshWellbeingAndAutomation()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -266,6 +300,23 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
             ).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
+        )
+    }
+
+    val openUsageAccessSettings = {
+        context.startActivity(
+            Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+    }
+
+    val requestLocationPerms = {
+        locationLauncher.launch(
+            arrayOf(
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+            )
         )
     }
 
@@ -380,6 +431,22 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         floatingOrbVisible = floatingOrbVisible,
                         isVisionBusy = isVisionBusy,
                         lastVisionResult = lastVisionResult,
+                        isDocBusy = isDocBusy,
+                        lastDocumentScan = lastDocumentScan,
+                        imageGenState = imageGenState,
+                        interpreterTurns = interpreterTurns,
+                        isInterpreterBusy = isInterpreterBusy,
+                        isRecordingMeeting = isRecordingMeeting,
+                        meetingElapsedSeconds = meetingElapsedSeconds,
+                        isMeetingBusy = isMeetingBusy,
+                        lastMeetingSummary = lastMeetingSummary,
+                        antiTheftState = antiTheftState,
+                        sosActiveMessage = sosActiveMessage,
+                        intruderLogs = intruderLogs,
+                        appUsageStats = appUsageStats,
+                        financeTransactions = financeTransactions,
+                        currentWifiSsid = currentWifiSsid,
+                        smartRules = smartRules,
                         incomingCallerLabel = incomingCallerLabel,
                         memories = memories,
                         voiceNotes = voiceNotes,
@@ -390,6 +457,39 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onAnalyzeCameraBitmap = { bitmap, q -> viewModel.analyzeBitmap(bitmap, q) },
                         onAnalyzePickedUri = { uri, q -> viewModel.analyzePickedImageUri(uri, q) },
                         onClearVisionResult = { viewModel.clearVisionResult() },
+                        onScanDocumentBitmap = { viewModel.scanDocumentBitmap(it) },
+                        onScanDocumentUri = { viewModel.scanDocumentUri(it) },
+                        onSaveScannedBillToFinance = { viewModel.saveScannedBillToFinance(it) },
+                        onClearDocumentScan = { viewModel.clearDocumentScan() },
+                        onGenerateAiImage = { prompt, aspect -> viewModel.generateAiImage(prompt, aspect) },
+                        onSaveGeneratedImage = { viewModel.saveGeneratedImageToGallery(it) },
+                        onShareGeneratedImage = { bmp, cap -> viewModel.shareGeneratedImage(bmp, cap) },
+                        onTranslateInterpreterTurn = { text, src, tgt -> viewModel.translateInterpreterTurn(text, src, tgt) },
+                        onClearInterpreterTurns = { viewModel.clearInterpreterTurns() },
+                        onToggleMeetingRecording = { viewModel.toggleMeetingRecording() },
+                        onSaveMeetingSummaryToNotes = { viewModel.saveMeetingSummaryToNotes(it) },
+                        onClearMeetingSummary = { viewModel.clearMeetingSummary() },
+                        onUpdateSosConfig = { en, phr, nm, ph -> viewModel.updateSosConfig(en, phr, nm, ph) },
+                        onTriggerSosNow = { viewModel.triggerSosNow() },
+                        onStopSosAlert = { viewModel.stopSosAlert() },
+                        onSetPocketGuard = { viewModel.setPocketGuard(it) },
+                        onSetChargerGuard = { viewModel.setChargerGuard(it) },
+                        onSetMotionGuard = { viewModel.setMotionGuard(it) },
+                        onStopAntiTheftAlarm = { viewModel.stopAntiTheftAlarm() },
+                        onToggleIntruderSelfie = { viewModel.setIntruderSelfieEnabled(it) },
+                        onClearIntruderLogs = { viewModel.clearIntruderLogs() },
+                        onStartFocusSession = { viewModel.startFocusSession(it) },
+                        onStopFocusSession = { viewModel.stopFocusSession() },
+                        onSetAppDailyLimit = { pkg, name, mins -> viewModel.setAppDailyLimit(pkg, name, mins) },
+                        onRefreshUsageStats = { viewModel.refreshWellbeingAndAutomation() },
+                        onToggleFinanceAutoTrack = { viewModel.setFinanceAutoTrack(it) },
+                        onAddManualFinance = { t, a, title, prov -> viewModel.addManualFinance(t, a, title, prov) },
+                        onDeleteFinance = { viewModel.deleteFinanceTransaction(it) },
+                        onAddWifiRule = { name, ssid, key -> viewModel.addWifiSmartRule(name, ssid, key) },
+                        onAddLocationRule = { name, key -> viewModel.addCurrentLocationSmartRule(name, key) },
+                        onToggleRule = { viewModel.toggleSmartRule(it) },
+                        onDeleteRule = { viewModel.deleteSmartRule(it) },
+                        onEvaluateRulesNow = { viewModel.evaluateSmartRulesNow() },
                         onRunRoutineMacro = { viewModel.runRoutineMacro(it) },
                         onAddMemory = { viewModel.addMemory(it) },
                         onDeleteMemory = { viewModel.deleteMemory(it) },
@@ -433,6 +533,7 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         permissions = permissions,
                         hasMicPermission = hasMicPermission,
                         hasContactsCallPermission = hasCallContactsPermission,
+                        hasLocationPermission = hasLocationPermission,
                         wakeWordServiceRunning = wakeWordServiceRunning,
                         onSelectVoice = { viewModel.selectVoice(it) },
                         onTestVoice = {
@@ -448,9 +549,11 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onToggleCallerIdAnnounce = { viewModel.setCallerIdAnnounceEnabled(it) },
                         onRequestMicAndNotifPermissions = requestMicAndNotif,
                         onRequestCallContactsPermissions = requestCallContacts,
+                        onRequestLocationPermissions = requestLocationPerms,
                         onOpenAccessibilitySettings = openAccessibility,
                         onOpenNotificationSettings = openNotificationAccess,
                         onOpenOverlaySettings = openOverlaySettings,
+                        onOpenUsageAccessSettings = openUsageAccessSettings,
                         onRequestBatteryUnrestricted = requestBatteryUnrestricted,
                         modifier = Modifier.weight(1f)
                     )

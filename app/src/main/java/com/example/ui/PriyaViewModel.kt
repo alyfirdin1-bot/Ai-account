@@ -12,16 +12,29 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.ai.ImageAspectOption
+import com.example.data.AntiTheftState
 import com.example.data.AppStateBus
+import com.example.data.AppUsageLimit
+import com.example.data.AppUsageStat
 import com.example.data.AssistantSettings
 import com.example.data.AssistantVoice
 import com.example.data.AutoReplyStatus
 import com.example.data.CapturedMessage
 import com.example.data.ConversationEntry
+import com.example.data.DocumentScanResult
+import com.example.data.FinanceTransaction
+import com.example.data.FinanceType
+import com.example.data.ImageGenUiState
 import com.example.data.InstalledAppInfo
+import com.example.data.InterpreterLanguage
+import com.example.data.InterpreterTurn
+import com.example.data.IntruderLogEntry
 import com.example.data.LiveVoiceState
+import com.example.data.MeetingSummaryResult
 import com.example.data.MemoryItem
 import com.example.data.SmartReminder
+import com.example.data.SmartRule
 import com.example.data.VoiceNote
 import com.example.di.PriyaAppGraph
 import com.example.service.PriyaAccessibilityService
@@ -34,12 +47,14 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.util.UUID
 
 data class SystemPermissionsStatus(
     val accessibilityEnabled: Boolean = false,
     val notificationAccessEnabled: Boolean = false,
     val overlayGranted: Boolean = false,
-    val batteryUnrestricted: Boolean = false
+    val batteryUnrestricted: Boolean = false,
+    val usageStatsGranted: Boolean = false
 )
 
 class PriyaViewModel(application: Application) : AndroidViewModel(application) {
@@ -59,6 +74,18 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     val reminders: StateFlow<List<SmartReminder>> = graph.settingsRepository.remindersFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
+    val financeTransactions: StateFlow<List<FinanceTransaction>> = graph.settingsRepository.financeFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val intruderLogs: StateFlow<List<IntruderLogEntry>> = graph.settingsRepository.intrudersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val smartRules: StateFlow<List<SmartRule>> = graph.settingsRepository.smartRulesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val usageLimits: StateFlow<List<AppUsageLimit>> = graph.settingsRepository.usageLimitsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
     val liveState: StateFlow<LiveVoiceState> = AppStateBus.liveState
     val conversations: StateFlow<List<ConversationEntry>> = AppStateBus.conversations
     val capturedMessages: StateFlow<List<CapturedMessage>> = AppStateBus.capturedMessages
@@ -66,11 +93,34 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     val wakeWordListening: StateFlow<Boolean> = AppStateBus.wakeWordListening
     val floatingOrbVisible: StateFlow<Boolean> = AppStateBus.floatingOrbVisible
     val lastVisionResult: StateFlow<String?> = AppStateBus.lastVisionResult
+    val lastDocumentScan: StateFlow<DocumentScanResult?> = AppStateBus.lastDocumentScan
+    val lastMeetingSummary: StateFlow<MeetingSummaryResult?> = AppStateBus.lastMeetingSummary
+    val interpreterTurns: StateFlow<List<InterpreterTurn>> = AppStateBus.interpreterTurns
+    val antiTheftState: StateFlow<AntiTheftState> = AppStateBus.antiTheftState
     val incomingCallerLabel: StateFlow<String?> = AppStateBus.incomingCallerLabel
+    val sosActiveMessage: StateFlow<String?> = AppStateBus.sosActiveMessage
     val isTextBusy: StateFlow<Boolean> = graph.voiceManager.isTextBusy
+    val imageGenState: StateFlow<ImageGenUiState> = graph.imageGenerator.uiState
+    val isRecordingMeeting: StateFlow<Boolean> = graph.meetingRecorderManager.isRecording
+    val meetingElapsedSeconds: StateFlow<Int> = graph.meetingRecorderManager.elapsedSeconds
 
     private val _isVisionBusy = MutableStateFlow(false)
     val isVisionBusy: StateFlow<Boolean> = _isVisionBusy.asStateFlow()
+
+    private val _isDocBusy = MutableStateFlow(false)
+    val isDocBusy: StateFlow<Boolean> = _isDocBusy.asStateFlow()
+
+    private val _isMeetingBusy = MutableStateFlow(false)
+    val isMeetingBusy: StateFlow<Boolean> = _isMeetingBusy.asStateFlow()
+
+    private val _isInterpreterBusy = MutableStateFlow(false)
+    val isInterpreterBusy: StateFlow<Boolean> = _isInterpreterBusy.asStateFlow()
+
+    private val _appUsageStats = MutableStateFlow<List<AppUsageStat>>(emptyList())
+    val appUsageStats: StateFlow<List<AppUsageStat>> = _appUsageStats.asStateFlow()
+
+    private val _currentWifiSsid = MutableStateFlow<String?>(null)
+    val currentWifiSsid: StateFlow<String?> = _currentWifiSsid.asStateFlow()
 
     private val _installedApps = MutableStateFlow<List<InstalledAppInfo>>(emptyList())
     val installedApps: StateFlow<List<InstalledAppInfo>> = _installedApps.asStateFlow()
@@ -84,7 +134,9 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     init {
         refreshInstalledApps()
         refreshSystemPermissions()
+        refreshWellbeingAndAutomation()
         graph.callManager.startListening()
+        graph.smartAutomationManager.startMonitoring()
     }
 
     fun refreshInstalledApps() {
@@ -99,14 +151,23 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         val batteryUnrestricted = pm.isIgnoringBatteryOptimizations(appContext.packageName)
         val accessibility = isAccessibilityServiceEnabled() || AppStateBus.accessibilityConnected.value
         val notificationAccess = isNotificationListenerEnabled() || AppStateBus.notificationAccessConnected.value
+        val usageStats = graph.focusGuardManager.hasUsageStatsPermission()
 
         AppStateBus.setOverlayGranted(overlay)
         _permissionsStatus.value = SystemPermissionsStatus(
             accessibilityEnabled = accessibility,
             notificationAccessEnabled = notificationAccess,
             overlayGranted = overlay,
-            batteryUnrestricted = batteryUnrestricted
+            batteryUnrestricted = batteryUnrestricted,
+            usageStatsGranted = usageStats
         )
+    }
+
+    fun refreshWellbeingAndAutomation() {
+        viewModelScope.launch(Dispatchers.IO) {
+            _appUsageStats.value = graph.focusGuardManager.getTopSocialAndLimitedAppStats()
+            _currentWifiSsid.value = graph.smartAutomationManager.getCurrentWifiSsid()
+        }
     }
 
     private fun isAccessibilityServiceEnabled(): Boolean {
@@ -136,13 +197,8 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendTextCommand(text: String) {
-        graph.voiceManager.sendTextCommand(text)
-    }
-
-    fun clearConversations() {
-        AppStateBus.clearConversations()
-    }
+    fun sendTextCommand(text: String) = graph.voiceManager.sendTextCommand(text)
+    fun clearConversations() = AppStateBus.clearConversations()
 
     fun selectVoice(voice: AssistantVoice) {
         viewModelScope.launch {
@@ -161,9 +217,7 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     fun setWakeWordEnabled(enabled: Boolean) {
         viewModelScope.launch {
             graph.settingsRepository.setWakeWordEnabled(enabled)
-            if (enabled) {
-                PriyaVoiceForegroundService.start(appContext)
-            }
+            if (enabled) PriyaVoiceForegroundService.start(appContext)
         }
     }
 
@@ -174,57 +228,36 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun startBackgroundService() {
-        PriyaVoiceForegroundService.start(appContext)
-    }
-
-    fun stopBackgroundService() {
-        PriyaVoiceForegroundService.stop(appContext)
-    }
+    fun startBackgroundService() = PriyaVoiceForegroundService.start(appContext)
+    fun stopBackgroundService() = PriyaVoiceForegroundService.stop(appContext)
 
     fun setFloatingOrbEnabled(enabled: Boolean) {
         viewModelScope.launch {
             if (enabled && !Settings.canDrawOverlays(appContext)) {
-                _statusBanner.value = "ফ্লোটিং বাবল চালু করতে প্রথমে Overlay (Display Over Other Apps) পারমিশন দিন।"
+                _statusBanner.value = "ফ্লোটিং বাবল চালু করতে Overlay পারমিশন দিন।"
                 return@launch
             }
             graph.settingsRepository.setFloatingOrbEnabled(enabled)
-            if (enabled) {
-                graph.floatingOrbManager.showOrb()
-                _statusBanner.value = "ফ্লোটিং প্রিয়া অর্ব চালু হয়েছে।"
-            } else {
-                graph.floatingOrbManager.hideOrb()
-                _statusBanner.value = "ফ্লোটিং প্রিয়া অর্ব বন্ধ করা হয়েছে।"
-            }
+            if (enabled) graph.floatingOrbManager.showOrb() else graph.floatingOrbManager.hideOrb()
+            _statusBanner.value = if (enabled) "ফ্লোটিং অর্ব চালু হয়েছে।" else "ফ্লোটিং অর্ব বন্ধ হয়েছে।"
         }
     }
 
     fun setCallerIdAnnounceEnabled(enabled: Boolean) {
         viewModelScope.launch {
             graph.settingsRepository.setCallerIdAnnounceEnabled(enabled)
-            if (enabled) {
-                graph.callManager.startListening()
-            }
-            _statusBanner.value = if (enabled) {
-                "ইনকামিং কলার নাম ঘোষণা চালু হয়েছে।"
-            } else {
-                "ইনকামিং কলার নাম ঘোষণা বন্ধ করা হয়েছে।"
-            }
+            if (enabled) graph.callManager.startListening()
         }
     }
 
-    fun onCallPermissionsGranted() {
-        graph.callManager.startListening()
-    }
+    fun onCallPermissionsGranted() = graph.callManager.startListening()
 
     fun answerIncomingCall() {
-        val res = graph.callManager.answerIncomingCall()
-        _statusBanner.value = res.getOrElse { it.message ?: "কল রিসিভ করা যায়নি।" }
+        _statusBanner.value = graph.callManager.answerIncomingCall().getOrElse { it.message ?: "কল রিসিভ করা যায়নি।" }
     }
 
     fun rejectIncomingCall() {
-        val res = graph.callManager.rejectOrEndCall()
-        _statusBanner.value = res.getOrElse { it.message ?: "কল কাটা যায়নি।" }
+        _statusBanner.value = graph.callManager.rejectOrEndCall().getOrElse { it.message ?: "কল কাটা যায়নি।" }
     }
 
     fun translateCurrentScreen() {
@@ -237,8 +270,7 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             _isVisionBusy.value = true
             try {
-                val translated = graph.voiceManager.translateScreenTextToBengali(summary)
-                AppStateBus.setLastVisionResult(translated)
+                AppStateBus.setLastVisionResult(graph.voiceManager.translateScreenTextToBengali(summary))
             } finally {
                 _isVisionBusy.value = false
             }
@@ -249,8 +281,7 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             _isVisionBusy.value = true
             try {
-                val answer = graph.voiceManager.analyzeImageWithGemini(bitmap, question)
-                AppStateBus.setLastVisionResult(answer)
+                AppStateBus.setLastVisionResult(graph.voiceManager.analyzeImageWithGemini(bitmap, question))
             } finally {
                 _isVisionBusy.value = false
             }
@@ -261,19 +292,9 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             _isVisionBusy.value = true
             try {
-                val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    val source = ImageDecoder.createSource(appContext.contentResolver, uri)
-                    ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
-                        decoder.isMutableRequired = true
-                    }
-                } else {
-                    appContext.contentResolver.openInputStream(uri)?.use { stream ->
-                        BitmapFactory.decodeStream(stream)
-                    }
-                }
+                val bitmap = decodeUriBitmap(uri)
                 if (bitmap != null) {
-                    val answer = graph.voiceManager.analyzeImageWithGemini(bitmap, question)
-                    AppStateBus.setLastVisionResult(answer)
+                    AppStateBus.setLastVisionResult(graph.voiceManager.analyzeImageWithGemini(bitmap, question))
                 } else {
                     _statusBanner.value = "ছবিটি পড়া যায়নি।"
                 }
@@ -285,14 +306,267 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun clearVisionResult() {
-        AppStateBus.setLastVisionResult(null)
+    fun clearVisionResult() = AppStateBus.setLastVisionResult(null)
+
+    fun scanDocumentBitmap(bitmap: Bitmap) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isDocBusy.value = true
+            try {
+                val scan = graph.advancedAiService.scanDocumentBitmap(bitmap)
+                AppStateBus.setLastDocumentScan(scan)
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "ডকুমেন্ট স্ক্যান ব্যর্থ হয়েছে।"
+            } finally {
+                _isDocBusy.value = false
+            }
+        }
+    }
+
+    fun scanDocumentUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            _isDocBusy.value = true
+            try {
+                val bitmap = decodeUriBitmap(uri)
+                if (bitmap != null) {
+                    AppStateBus.setLastDocumentScan(graph.advancedAiService.scanDocumentBitmap(bitmap))
+                } else {
+                    _statusBanner.value = "ছবিটি পড়া যায়নি।"
+                }
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "ডকুমেন্ট স্ক্যান ব্যর্থ হয়েছে।"
+            } finally {
+                _isDocBusy.value = false
+            }
+        }
+    }
+
+    fun saveScannedBillToFinance(scan: DocumentScanResult) {
+        val amount = scan.totalAmountBdt ?: return
+        viewModelScope.launch {
+            graph.settingsRepository.addFinanceTransaction(
+                FinanceTransaction(
+                    id = UUID.randomUUID().toString(),
+                    type = FinanceType.EXPENSE,
+                    amountBdt = amount,
+                    provider = "Bill Scan",
+                    title = scan.title,
+                    note = scan.summaryBn.take(100)
+                )
+            )
+            _statusBanner.value = "${amount.toInt()} টাকা ফিন্যান্স হিসাবে সেভ হয়েছে।"
+        }
+    }
+
+    fun clearDocumentScan() = AppStateBus.setLastDocumentScan(null)
+
+    fun generateAiImage(prompt: String, aspect: ImageAspectOption) {
+        viewModelScope.launch(Dispatchers.IO) {
+            graph.imageGenerator.generateImage(prompt, aspect)
+        }
+    }
+
+    fun saveGeneratedImageToGallery(bitmap: Bitmap) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = graph.imageGenerator.saveBitmapToGallery(bitmap)
+            _statusBanner.value = res.getOrElse { it.message ?: "সেভ করা যায়নি।" }
+        }
+    }
+
+    fun shareGeneratedImage(bitmap: Bitmap, caption: String) = graph.imageGenerator.shareBitmap(bitmap, caption)
+    fun resetImageGen() = graph.imageGenerator.reset()
+
+    fun translateInterpreterTurn(text: String, source: InterpreterLanguage, target: InterpreterLanguage) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _isInterpreterBusy.value = true
+            try {
+                val translated = graph.advancedAiService.translateForInterpreter(clean, source, target)
+                AppStateBus.appendInterpreterTurn(
+                    InterpreterTurn(
+                        id = UUID.randomUUID().toString(),
+                        sourceLangLabel = source.labelBn,
+                        targetLangLabel = target.labelBn,
+                        originalText = clean,
+                        translatedText = translated
+                    )
+                )
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "অনুবাদ করা যায়নি।"
+            } finally {
+                _isInterpreterBusy.value = false
+            }
+        }
+    }
+
+    fun clearInterpreterTurns() = AppStateBus.clearInterpreterTurns()
+
+    fun toggleMeetingRecording() {
+        if (isRecordingMeeting.value) {
+            val audioFile = graph.meetingRecorderManager.stopRecording()
+            if (audioFile == null) {
+                _statusBanner.value = "অডিও পাওয়া যায়নি। আবার চেষ্টা করুন।"
+                return
+            }
+            viewModelScope.launch(Dispatchers.IO) {
+                _isMeetingBusy.value = true
+                try {
+                    val result = graph.advancedAiService.summarizeMeetingAudio(audioFile)
+                    AppStateBus.setLastMeetingSummary(result)
+                } catch (e: Exception) {
+                    _statusBanner.value = e.localizedMessage ?: "মিটিং সামারি তৈরি করা যায়নি।"
+                } finally {
+                    _isMeetingBusy.value = false
+                }
+            }
+        } else {
+            val res = graph.meetingRecorderManager.startRecording()
+            if (res.isFailure) {
+                _statusBanner.value = res.exceptionOrNull()?.message ?: "রেকর্ডিং শুরু করা যায়নি।"
+            }
+        }
+    }
+
+    fun saveMeetingSummaryToNotes(summary: MeetingSummaryResult) {
+        viewModelScope.launch {
+            val body = buildString {
+                append(summary.summaryBn)
+                if (summary.actionItems.isNotEmpty()) {
+                    append("\n\nকরণীয়:\n")
+                    summary.actionItems.forEach { append("• $it\n") }
+                }
+            }
+            graph.settingsRepository.addVoiceNote(summary.title, body)
+            _statusBanner.value = "মিটিং সামারি ভয়েস নোটে সেভ হয়েছে।"
+        }
+    }
+
+    fun clearMeetingSummary() = AppStateBus.setLastMeetingSummary(null)
+
+    fun setPocketGuard(armed: Boolean) { _statusBanner.value = graph.antiTheftManager.setPocketGuard(armed) }
+    fun setChargerGuard(armed: Boolean) { _statusBanner.value = graph.antiTheftManager.setChargerGuard(armed) }
+    fun setMotionGuard(armed: Boolean) { _statusBanner.value = graph.antiTheftManager.setMotionGuard(armed) }
+    fun stopAntiTheftAlarm() {
+        graph.antiTheftManager.stopAlarmAndDisarmAll()
+        _statusBanner.value = "অ্যান্টি-থেফট অ্যালার্ম বন্ধ করা হয়েছে।"
+    }
+
+    fun setIntruderSelfieEnabled(enabled: Boolean) {
+        viewModelScope.launch { graph.settingsRepository.setIntruderSelfieEnabled(enabled) }
+    }
+
+    fun clearIntruderLogs() {
+        viewModelScope.launch { graph.settingsRepository.clearIntruderLogs() }
+    }
+
+    fun updateSosConfig(enabled: Boolean, phrase: String, contactName: String, contactPhone: String) {
+        viewModelScope.launch {
+            graph.settingsRepository.updateSosConfig(enabled, phrase, contactName, contactPhone)
+            _statusBanner.value = "SOS সেফটি সেটিংস সেভ করা হয়েছে।"
+        }
+    }
+
+    fun triggerSosNow() = graph.sosGuardianManager.triggerEmergencySos("ম্যানুয়াল SOS বাটন")
+    fun stopSosAlert() = graph.sosGuardianManager.clearSosBanner()
+
+    fun startFocusSession(minutes: Int) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val cur = settings.value.focusBlockedPackages
+            val targetPkgs = cur.ifEmpty {
+                installedApps.value.filter { app ->
+                    val p = app.packageName.lowercase()
+                    p.contains("facebook") || p.contains("youtube") || p.contains("instagram") || p.contains("tiktok")
+                }.map { it.packageName }.toSet()
+            }
+            graph.settingsRepository.setFocusSession(true, System.currentTimeMillis() + minutes * 60_000L, targetPkgs)
+            _statusBanner.value = "$minutes মিনিটের ফোকাস মোড চালু হয়েছে।"
+        }
+    }
+
+    fun stopFocusSession() {
+        viewModelScope.launch {
+            graph.settingsRepository.setFocusSession(false, 0L)
+            _statusBanner.value = "ফোকাস মোড বন্ধ করা হয়েছে।"
+        }
+    }
+
+    fun setAppDailyLimit(packageName: String, appName: String, limitMinutes: Int) {
+        viewModelScope.launch {
+            graph.settingsRepository.setAppUsageLimit(AppUsageLimit(packageName, appName, limitMinutes))
+            refreshWellbeingAndAutomation()
+            _statusBanner.value = if (limitMinutes > 0) "$appName: দৈনিক সীমা $limitMinutes মিনিট সেট হয়েছে।" else "$appName-এর সীমা সরানো হয়েছে।"
+        }
+    }
+
+    fun toggleFocusBlockedPackage(packageName: String) {
+        viewModelScope.launch { graph.settingsRepository.toggleFocusPackage(packageName) }
+    }
+
+    fun setFinanceAutoTrack(enabled: Boolean) {
+        viewModelScope.launch { graph.settingsRepository.setFinanceAutoTrackEnabled(enabled) }
+    }
+
+    fun addManualFinance(type: FinanceType, amount: Double, title: String, provider: String) {
+        if (amount <= 0.0) return
+        viewModelScope.launch {
+            graph.settingsRepository.addFinanceTransaction(
+                FinanceTransaction(
+                    id = UUID.randomUUID().toString(),
+                    type = type,
+                    amountBdt = amount,
+                    provider = provider.ifBlank { "Manual" },
+                    title = title.trim().ifBlank { if (type == FinanceType.INCOME) "আয়" else "খরচ" },
+                    note = "ম্যানুয়াল এন্ট্রি"
+                )
+            )
+            _statusBanner.value = "লেনদেন সেভ করা হয়েছে।"
+        }
+    }
+
+    fun deleteFinanceTransaction(id: String) {
+        viewModelScope.launch { graph.settingsRepository.deleteFinanceTransaction(id) }
+    }
+
+    fun addWifiSmartRule(nameBn: String, wifiSsid: String, routineKey: String) {
+        val cleanSsid = wifiSsid.trim()
+        if (cleanSsid.isEmpty()) return
+        viewModelScope.launch {
+            graph.settingsRepository.addSmartRule(
+                SmartRule(
+                    id = UUID.randomUUID().toString(),
+                    nameBn = nameBn.trim().ifEmpty { "Wi-Fi: $cleanSsid" },
+                    triggerType = "WIFI",
+                    wifiSsid = cleanSsid,
+                    routineKey = routineKey
+                )
+            )
+            _statusBanner.value = "Wi-Fi অটো-রুটিন সেভ হয়েছে।"
+        }
+    }
+
+    fun addCurrentLocationSmartRule(nameBn: String, routineKey: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val rule = graph.smartAutomationManager.buildLocationRuleForCurrentSpot(nameBn, routineKey)
+            if (rule == null) {
+                _statusBanner.value = "GPS লোকেশন পাওয়া যায়নি। লোকেশন পারমিশন ও GPS অন আছে কিনা দেখুন।"
+            } else {
+                graph.settingsRepository.addSmartRule(rule)
+                _statusBanner.value = "লোকেশন জোন অটো-রুটিন সেভ হয়েছে।"
+            }
+        }
+    }
+
+    fun toggleSmartRule(id: String) { viewModelScope.launch { graph.settingsRepository.toggleSmartRule(id) } }
+    fun deleteSmartRule(id: String) { viewModelScope.launch { graph.settingsRepository.deleteSmartRule(id) } }
+    fun evaluateSmartRulesNow() {
+        graph.smartAutomationManager.checkAndRunSmartRules { msg -> _statusBanner.value = msg }
+        refreshWellbeingAndAutomation()
     }
 
     fun runRoutineMacro(macroKey: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            val res = graph.deviceController.runRoutineMacro(macroKey, graph.settingsRepository)
-            _statusBanner.value = res.getOrElse { it.message ?: "রুটিন চালানো যায়নি।" }
+            _statusBanner.value = graph.deviceController.runRoutineMacro(macroKey, graph.settingsRepository)
+                .getOrElse { it.message ?: "রুটিন চালানো যায়নি।" }
         }
     }
 
@@ -305,33 +579,24 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun deleteMemory(id: String) {
-        viewModelScope.launch {
-            graph.settingsRepository.deleteMemory(id)
-        }
-    }
+    fun deleteMemory(id: String) { viewModelScope.launch { graph.settingsRepository.deleteMemory(id) } }
 
     fun addVoiceNote(title: String, content: String) {
-        val cleanContent = content.trim()
-        if (cleanContent.isEmpty()) return
+        val clean = content.trim()
+        if (clean.isEmpty()) return
         viewModelScope.launch {
-            graph.settingsRepository.addVoiceNote(title.trim(), cleanContent)
+            graph.settingsRepository.addVoiceNote(title.trim(), clean)
             _statusBanner.value = "নোট সেভ করা হয়েছে।"
         }
     }
 
-    fun deleteVoiceNote(id: String) {
-        viewModelScope.launch {
-            graph.settingsRepository.deleteVoiceNote(id)
-        }
-    }
+    fun deleteVoiceNote(id: String) { viewModelScope.launch { graph.settingsRepository.deleteVoiceNote(id) } }
 
     fun createReminder(title: String, minutesFromNow: Int) {
         val cleanTitle = title.trim().ifEmpty { "স্মার্ট রিমাইন্ডার" }
         val mins = minutesFromNow.coerceAtLeast(1)
-        val triggerAt = System.currentTimeMillis() + mins * 60_000L
         viewModelScope.launch {
-            val reminder = graph.settingsRepository.addReminder(cleanTitle, triggerAt)
+            val reminder = graph.settingsRepository.addReminder(cleanTitle, System.currentTimeMillis() + mins * 60_000L)
             graph.reminderScheduler.schedule(reminder)
             _statusBanner.value = "$mins মিনিট পর রিমাইন্ডার সেট হয়েছে।"
         }
@@ -351,18 +616,8 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun setAutoReplyWhatsApp(enabled: Boolean) {
-        viewModelScope.launch {
-            graph.settingsRepository.setAutoReplyWhatsApp(enabled)
-        }
-    }
-
-    fun setAutoReplyMessenger(enabled: Boolean) {
-        viewModelScope.launch {
-            graph.settingsRepository.setAutoReplyMessenger(enabled)
-        }
-    }
-
+    fun setAutoReplyWhatsApp(enabled: Boolean) { viewModelScope.launch { graph.settingsRepository.setAutoReplyWhatsApp(enabled) } }
+    fun setAutoReplyMessenger(enabled: Boolean) { viewModelScope.launch { graph.settingsRepository.setAutoReplyMessenger(enabled) } }
     fun setAutoReplyInstruction(instruction: String) {
         viewModelScope.launch {
             graph.settingsRepository.setAutoReplyInstruction(instruction)
@@ -374,23 +629,13 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             AppStateBus.updateMessageStatus(message.id, AutoReplyStatus.AI_DRAFTING)
             try {
-                val style = settings.value.autoReplyInstruction
                 val draft = graph.voiceManager.generateAutoReplyDraft(
-                    appLabel = message.appLabel,
-                    sender = message.sender,
-                    incomingText = message.text,
-                    styleInstruction = style
+                    message.appLabel, message.sender, message.text, settings.value.autoReplyInstruction
                 )
                 if (draft.isNotBlank()) {
-                    val result = graph.deviceController.sendNotificationReplyById(
-                        messageId = message.id,
-                        replyBody = draft,
-                        isAutoReply = false
-                    )
-                    _statusBanner.value = result.getOrElse { it.message }
-                } else {
-                    AppStateBus.updateMessageStatus(message.id, AutoReplyStatus.FAILED)
-                }
+                    _statusBanner.value = graph.deviceController.sendNotificationReplyById(message.id, draft, false)
+                        .getOrElse { it.message }
+                } else AppStateBus.updateMessageStatus(message.id, AutoReplyStatus.FAILED)
             } catch (e: Exception) {
                 AppStateBus.updateMessageStatus(message.id, AutoReplyStatus.FAILED)
                 _statusBanner.value = e.localizedMessage ?: "রিপ্লাই পাঠানো যায়নি।"
@@ -401,35 +646,27 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     fun sendManualReply(messageId: String, text: String) {
         if (text.isBlank()) return
         viewModelScope.launch(Dispatchers.IO) {
-            val result = graph.deviceController.sendNotificationReplyById(
-                messageId = messageId,
-                replyBody = text.trim(),
-                isAutoReply = false
-            )
-            _statusBanner.value = result.getOrElse { it.message }
+            _statusBanner.value = graph.deviceController.sendNotificationReplyById(messageId, text.trim(), false)
+                .getOrElse { it.message }
         }
     }
 
-    fun setAppLockEnabled(enabled: Boolean) {
-        viewModelScope.launch {
-            graph.settingsRepository.setAppLockEnabled(enabled)
-        }
-    }
-
+    fun setAppLockEnabled(enabled: Boolean) { viewModelScope.launch { graph.settingsRepository.setAppLockEnabled(enabled) } }
     fun updateAppLockPin(pin: String) {
         viewModelScope.launch {
             graph.settingsRepository.setAppLockPin(pin)
             _statusBanner.value = "নতুন অ্যাপ লক পিন সেট হয়েছে।"
         }
     }
+    fun toggleLockedPackage(packageName: String) { viewModelScope.launch { graph.settingsRepository.toggleLockedPackage(packageName) } }
+    fun dismissBanner() { _statusBanner.value = null }
 
-    fun toggleLockedPackage(packageName: String) {
-        viewModelScope.launch {
-            graph.settingsRepository.toggleLockedPackage(packageName)
+    private fun decodeUriBitmap(uri: Uri): Bitmap? {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            val source = ImageDecoder.createSource(appContext.contentResolver, uri)
+            ImageDecoder.decodeBitmap(source) { decoder, _, _ -> decoder.isMutableRequired = true }
+        } else {
+            appContext.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
         }
-    }
-
-    fun dismissBanner() {
-        _statusBanner.value = null
     }
 }

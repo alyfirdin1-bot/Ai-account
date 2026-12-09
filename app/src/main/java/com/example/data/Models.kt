@@ -1,5 +1,7 @@
 package com.example.data
 
+import android.graphics.Bitmap
+
 enum class AssistantVoice(
     val id: String,
     val displayNameBn: String,
@@ -98,6 +100,106 @@ data class RoutineMacro(
     val descriptionBn: String
 )
 
+enum class FinanceType {
+    INCOME,
+    EXPENSE
+}
+
+data class FinanceTransaction(
+    val id: String,
+    val type: FinanceType,
+    val amountBdt: Double,
+    val provider: String,
+    val title: String,
+    val note: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+data class IntruderLogEntry(
+    val id: String,
+    val packageName: String,
+    val appLabel: String,
+    val imagePath: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+data class SmartRule(
+    val id: String,
+    val nameBn: String,
+    val triggerType: String, // "WIFI" or "LOCATION"
+    val wifiSsid: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val radiusMeters: Int = 150,
+    val routineKey: String,
+    val enabled: Boolean = true
+)
+
+data class AppUsageLimit(
+    val packageName: String,
+    val appName: String,
+    val dailyLimitMinutes: Int
+)
+
+data class AppUsageStat(
+    val packageName: String,
+    val appName: String,
+    val usedMinutesToday: Int,
+    val limitMinutes: Int? = null
+)
+
+data class DocumentScanResult(
+    val docType: String,
+    val title: String,
+    val summaryBn: String,
+    val totalAmountBdt: Double? = null,
+    val suggestedReminderTitle: String? = null,
+    val suggestedReminderMinutes: Int? = null
+)
+
+data class MeetingSummaryResult(
+    val title: String,
+    val transcriptSnippet: String,
+    val summaryBn: String,
+    val actionItems: List<String>
+)
+
+data class InterpreterTurn(
+    val id: String,
+    val sourceLangLabel: String,
+    val targetLangLabel: String,
+    val originalText: String,
+    val translatedText: String,
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+enum class InterpreterLanguage(
+    val code: String,
+    val bcp47: String,
+    val labelBn: String
+) {
+    BENGALI("bn", "bn-BD", "বাংলা"),
+    ENGLISH("en", "en-US", "English"),
+    ARABIC("ar", "ar-SA", "العربية (আরবি)"),
+    HINDI("hi", "hi-IN", "हिन्दी (হিন্দি)"),
+    MALAY("ms", "ms-MY", "Bahasa Melayu")
+}
+
+sealed interface ImageGenUiState {
+    data object Idle : ImageGenUiState
+    data object Loading : ImageGenUiState
+    data class Success(val bitmap: Bitmap, val prompt: String, val captionBn: String) : ImageGenUiState
+    data class Error(val message: String) : ImageGenUiState
+}
+
+data class AntiTheftState(
+    val pocketArmed: Boolean = false,
+    val chargerArmed: Boolean = false,
+    val motionArmed: Boolean = false,
+    val alarmRinging: Boolean = false,
+    val triggerReasonBn: String? = null
+)
+
 data class AssistantSettings(
     val voice: AssistantVoice = AssistantVoice.AOEDE,
     val wakeWordEnabled: Boolean = true,
@@ -109,5 +211,14 @@ data class AssistantSettings(
     val appLockPin: String = "1234",
     val lockedPackages: Set<String> = emptySet(),
     val floatingOrbEnabled: Boolean = false,
-    val callerIdAnnounceEnabled: Boolean = true
+    val callerIdAnnounceEnabled: Boolean = true,
+    val intruderSelfieEnabled: Boolean = true,
+    val sosEnabled: Boolean = true,
+    val sosSecretPhrase: String = "বাঁচাও প্রিয়া",
+    val sosContactName: String = "",
+    val sosContactPhone: String = "",
+    val focusModeEnabled: Boolean = false,
+    val focusEndTimeMillis: Long = 0L,
+    val focusBlockedPackages: Set<String> = emptySet(),
+    val financeAutoTrackEnabled: Boolean = true
 )

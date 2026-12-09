@@ -49,8 +49,23 @@ object AppStateBus {
     private val _lastVisionResult = MutableStateFlow<String?>(null)
     val lastVisionResult: StateFlow<String?> = _lastVisionResult.asStateFlow()
 
+    private val _lastDocumentScan = MutableStateFlow<DocumentScanResult?>(null)
+    val lastDocumentScan: StateFlow<DocumentScanResult?> = _lastDocumentScan.asStateFlow()
+
+    private val _lastMeetingSummary = MutableStateFlow<MeetingSummaryResult?>(null)
+    val lastMeetingSummary: StateFlow<MeetingSummaryResult?> = _lastMeetingSummary.asStateFlow()
+
+    private val _interpreterTurns = MutableStateFlow<List<InterpreterTurn>>(emptyList())
+    val interpreterTurns: StateFlow<List<InterpreterTurn>> = _interpreterTurns.asStateFlow()
+
+    private val _antiTheftState = MutableStateFlow(AntiTheftState())
+    val antiTheftState: StateFlow<AntiTheftState> = _antiTheftState.asStateFlow()
+
     private val _incomingCallerLabel = MutableStateFlow<String?>(null)
     val incomingCallerLabel: StateFlow<String?> = _incomingCallerLabel.asStateFlow()
+
+    private val _sosActiveMessage = MutableStateFlow<String?>(null)
+    val sosActiveMessage: StateFlow<String?> = _sosActiveMessage.asStateFlow()
 
     private val _wakeWordEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val wakeWordEvents: SharedFlow<String> = _wakeWordEvents.asSharedFlow()
@@ -60,6 +75,11 @@ object AppStateBus {
 
     // Temporarily unlocked packages (packageName -> unlock timestamp)
     private val unlockedUntil = ConcurrentHashMap<String, Long>()
+
+    // Fallback in-app foreground session tracker when PACKAGE_USAGE_STATS is not granted
+    private val trackedSessionSeconds = ConcurrentHashMap<String, Long>()
+    private var currentForegroundPkg: String? = null
+    private var currentForegroundStartMs: Long = 0L
 
     fun updateLiveState(state: LiveVoiceState) {
         _liveState.value = state
@@ -183,6 +203,25 @@ object AppStateBus {
         unlockedUntil.clear()
     }
 
+    fun onForegroundAppChanged(pkg: String) {
+        val now = System.currentTimeMillis()
+        val prev = currentForegroundPkg
+        if (prev != null && currentForegroundStartMs > 0L) {
+            val deltaSec = ((now - currentForegroundStartMs) / 1000L).coerceIn(0L, 3600L)
+            trackedSessionSeconds[prev] = (trackedSessionSeconds[prev] ?: 0L) + deltaSec
+        }
+        currentForegroundPkg = pkg
+        currentForegroundStartMs = now
+    }
+
+    fun getFallbackMinutesUsed(pkg: String): Int {
+        var secs = trackedSessionSeconds[pkg] ?: 0L
+        if (currentForegroundPkg == pkg && currentForegroundStartMs > 0L) {
+            secs += ((System.currentTimeMillis() - currentForegroundStartMs) / 1000L).coerceAtLeast(0L)
+        }
+        return (secs / 60L).toInt()
+    }
+
     fun setFloatingOrbVisible(visible: Boolean) {
         _floatingOrbVisible.value = visible
     }
@@ -191,7 +230,31 @@ object AppStateBus {
         _lastVisionResult.value = result
     }
 
+    fun setLastDocumentScan(result: DocumentScanResult?) {
+        _lastDocumentScan.value = result
+    }
+
+    fun setLastMeetingSummary(result: MeetingSummaryResult?) {
+        _lastMeetingSummary.value = result
+    }
+
+    fun appendInterpreterTurn(turn: InterpreterTurn) {
+        _interpreterTurns.update { (listOf(turn) + it).take(30) }
+    }
+
+    fun clearInterpreterTurns() {
+        _interpreterTurns.value = emptyList()
+    }
+
+    fun updateAntiTheftState(transform: (AntiTheftState) -> AntiTheftState) {
+        _antiTheftState.update(transform)
+    }
+
     fun setIncomingCallerLabel(caller: String?) {
         _incomingCallerLabel.value = caller
+    }
+
+    fun setSosActiveMessage(msg: String?) {
+        _sosActiveMessage.value = msg
     }
 }
