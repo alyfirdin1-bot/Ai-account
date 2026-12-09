@@ -116,23 +116,38 @@ object AppStateBus {
         }
     }
 
-    fun appendOrUpdateStreamingPriya(delta: String) {
-        if (delta.isBlank()) return
+    fun appendOrUpdateStreamingUser(delta: String) =
+        appendOrUpdateStreamingTurn(MessageRole.USER, delta)
+
+    fun appendOrUpdateStreamingPriya(delta: String) =
+        appendOrUpdateStreamingTurn(MessageRole.PRIYA, delta)
+
+    private fun appendOrUpdateStreamingTurn(role: MessageRole, delta: String) {
+        if (delta.isEmpty()) return
+        val now = System.currentTimeMillis()
         _conversations.update { current ->
             val last = current.lastOrNull()
-            if (last != null && last.role == MessageRole.PRIYA &&
-                System.currentTimeMillis() - last.timestampMillis < 4_500L
-            ) {
+            if (last != null && last.role == role && (now - last.timestampMillis) < 8_000L) {
+                val merged = when {
+                    delta.startsWith(last.text) -> delta
+                    delta.length > 4 && last.text.endsWith(delta) -> last.text
+                    else -> last.text + delta
+                }
                 current.dropLast(1) + last.copy(
-                    text = last.text + delta,
-                    timestampMillis = System.currentTimeMillis()
+                    text = merged.trimStart(),
+                    timestampMillis = now
                 )
             } else {
-                (current + ConversationEntry(
-                    id = UUID.randomUUID().toString(),
-                    role = MessageRole.PRIYA,
-                    text = delta
-                )).takeLast(60)
+                val trimmed = delta.trimStart()
+                if (trimmed.isEmpty()) {
+                    current
+                } else {
+                    (current + ConversationEntry(
+                        id = UUID.randomUUID().toString(),
+                        role = role,
+                        text = trimmed
+                    )).takeLast(60)
+                }
             }
         }
     }

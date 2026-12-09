@@ -56,6 +56,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
@@ -70,14 +72,15 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.max
+import kotlin.math.sqrt
 
 private const val TAG = "PriyaLiveVoice"
 private const val PRIMARY_CHAT_TIMEOUT_MS = 10_000L
 private const val PRIMARY_VISION_TIMEOUT_MS = 15_000L
 private const val FALLBACK_TIMEOUT_MS = 22_000L
 private const val LIVE_CONNECT_TIMEOUT_MS = 5_000L
-private const val LIVE_PRIMARY_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
-private const val LIVE_SECONDARY_MODEL = "gemini-3.1-flash-live-preview"
+private const val LIVE_PRIMARY_MODEL = "gemini-3.1-flash-live-preview"
+private const val LIVE_SECONDARY_MODEL = "gemini-2.5-flash-native-audio-preview-12-2025"
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -341,19 +344,18 @@ class PriyaLiveVoiceManager(
 
         val attemptBuilders: List<Pair<String, LiveGenerationConfigWithTools>> = listOf(
             "primary-fastvad" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, liveConfigFastVad, tools),
-            "secondary-fastvad" to LiveGenerationConfigWithTools(LIVE_SECONDARY_MODEL, liveConfigFastVad, tools),
             "primary-standard" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, liveConfigStandard, tools),
+            "secondary-fastvad" to LiveGenerationConfigWithTools(LIVE_SECONDARY_MODEL, liveConfigFastVad, tools),
+            "secondary-standard" to LiveGenerationConfigWithTools(LIVE_SECONDARY_MODEL, liveConfigStandard, tools),
             "primary-minimal-tools" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, minimalAudioConfig, tools),
-            "primary-minimal-bare" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, minimalAudioConfig, null)
+            "secondary-minimal-bare" to LiveGenerationConfigWithTools(LIVE_SECONDARY_MODEL, minimalAudioConfig, null)
         )
 
         val startIdx = preferredLiveAttemptIndex.coerceIn(0, attemptBuilders.lastIndex)
         val orderedIndices = (startIdx until attemptBuilders.size) + (0 until startIdx)
 
         var lastError: Exception? = null
-        val useBiometricAudioGate = voiceBiometricEngine != null &&
-            (settings.antiNoiseStrictMode ||
-                (settings.ownerVoiceLockEnabled && settings.ownerVoiceprint != null))
+        val useBiometricAudioGate = voiceBiometricEngine != null
 
         for (attemptIndex in orderedIndices) {
             val (label, cfg) = attemptBuilders[attemptIndex]
@@ -403,7 +405,7 @@ class PriyaLiveVoiceManager(
                             val userText = inputTranscript?.text.orEmpty()
                             if (userText.isNotBlank()) {
                                 AppStateBus.setLastHeardTranscript(userText)
-                                AppStateBus.appendConversation(MessageRole.USER, userText)
+                                AppStateBus.appendOrUpdateStreamingUser(userText)
                                 AppStateBus.updateLiveState(LiveVoiceState.Listening)
                                 if (sosGuardianManager != null) {
                                     scope.launch {
@@ -458,6 +460,11 @@ class PriyaLiveVoiceManager(
         val tools: List<Tool>?
     )
 
+    private sealed interface PlaybackCommand {
+        data class AudioChunk(val pcm: ByteArray) : PlaybackCommand
+        data object Flush : PlaybackCommand
+    }
+
     @OptIn(PublicPreviewAPI::class)
     private suspend fun runBiometricGatedAudioSession(
         session: LiveSession,
@@ -467,12 +474,12 @@ class PriyaLiveVoiceManager(
     ) {
         val audioInput = biometrics.openProcessedAudioRecord(
             sampleRate = VoiceBiometricEngine.SAMPLE_RATE,
-            preferredBufferBytes = 3200
+            preferredBufferBytes = 6400
         ) ?: run {
             delay(180L)
             biometrics.openProcessedAudioRecord(
                 sampleRate = VoiceBiometricEngine.SAMPLE_RATE,
-                preferredBufferBytes = 3200
+                preferredBufferBytes = 6400
             )
         } ?: throw IllegalStateException("নয়েজ-ফিল্টার অডিও ইনপুট চালু করা যায়নি।")
 
@@ -481,6 +488,8 @@ class PriyaLiveVoiceManager(
             AudioFormat.CHANNEL_OUT_MONO,
             AudioFormat.ENCODING_PCM_16BIT
         ).coerceAtLeast(4096)
+        // Generous ring buffer prevents jitter underruns while MODE_STREAM still starts playing immediately
+        val smoothOutBuf = max(minOutBuf * 4, 24_000)
         val audioTrack = AudioTrack.Builder()
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -495,7 +504,7 @@ class PriyaLiveVoiceManager(
                     .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                     .build()
             )
-            .setBufferSizeInBytes(minOutBuf)
+            .setBufferSizeInBytes(smoothOutBuf)
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
@@ -504,29 +513,63 @@ class PriyaLiveVoiceManager(
         val verifiedOwnerEver = AtomicBoolean(!silentWaitForOwner)
         val verifier = biometrics.RollingVerifier()
 
+        val playbackChannel = Channel<PlaybackCommand>(capacity = Channel.UNLIMITED)
+        val outboundAudioChannel = Channel<ByteArray>(
+            capacity = 48,
+            onBufferOverflow = BufferOverflow.DROP_OLDEST
+        )
+
         try {
             audioTrack.play()
             audioInput.audioRecord.startRecording()
 
             coroutineScope {
+                // Dedicated non-blocking AudioTrack writer -> eliminates receive starvation & audio stuttering
+                val playbackJob = launch(Dispatchers.IO) {
+                    for (cmd in playbackChannel) {
+                        when (cmd) {
+                            is PlaybackCommand.AudioChunk -> {
+                                if (audioTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
+                                    runCatching { audioTrack.play() }
+                                }
+                                audioTrack.write(cmd.pcm, 0, cmd.pcm.size)
+                            }
+                            PlaybackCommand.Flush -> {
+                                runCatching {
+                                    audioTrack.pause()
+                                    audioTrack.flush()
+                                    audioTrack.play()
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Dedicated non-blocking WebSocket audio sender -> prevents AudioRecord buffer overflows
+                val sendJob = launch(Dispatchers.IO) {
+                    for (pcm in outboundAudioChannel) {
+                        if (!isCustomAudioActive.get()) break
+                        session.sendAudioRealtime(InlineData(pcm, "audio/pcm"))
+                    }
+                }
+
                 val receiveJob = launch(Dispatchers.IO) {
                     session.receive().collect { msg ->
                         onServerResponded()
                         when (msg) {
                             is LiveServerContent -> {
                                 if (msg.interrupted) {
-                                    runCatching {
-                                        audioTrack.pause()
-                                        audioTrack.flush()
-                                        audioTrack.play()
+                                    while (playbackChannel.tryReceive().isSuccess) {
+                                        // drain stale buffered audio frames immediately
                                     }
+                                    playbackChannel.trySend(PlaybackCommand.Flush)
                                     audioPlayingUntilMs.set(0L)
                                 }
 
                                 val userText = msg.inputTranscription?.text.orEmpty()
                                 if (userText.isNotBlank()) {
                                     AppStateBus.setLastHeardTranscript(userText)
-                                    AppStateBus.appendConversation(MessageRole.USER, userText)
+                                    AppStateBus.appendOrUpdateStreamingUser(userText)
                                     AppStateBus.updateLiveState(LiveVoiceState.Listening)
                                     if (sosGuardianManager != null) {
                                         launch {
@@ -555,7 +598,7 @@ class PriyaLiveVoiceManager(
                                             max(audioPlayingUntilMs.get(), System.currentTimeMillis()) + durationMs
                                         )
                                         AppStateBus.updateLiveState(LiveVoiceState.Speaking)
-                                        audioTrack.write(pcm, 0, pcm.size)
+                                        playbackChannel.trySend(PlaybackCommand.AudioChunk(pcm))
                                     }
                                 }
 
@@ -581,13 +624,14 @@ class PriyaLiveVoiceManager(
                 }
 
                 val recordJob = launch(Dispatchers.IO) {
-                    val chunkBytes = 1600 // 50ms @ 16kHz PCM16 mono -> 2x faster capture & VAD
+                    val chunkBytes = 1600 // 50ms @ 16kHz PCM16 mono
                     val buffer = ByteArray(chunkBytes)
                     val zeroSilence = ByteArray(chunkBytes)
                     val preRoll = ArrayDeque<ByteArray>(4)
                     var lastMatchedMs = 0L
                     var wasSendingToGemini = false
                     var lastStatusPushMs = 0L
+                    var consecutiveBargeInFrames = 0
                     val sessionStartMs = System.currentTimeMillis()
 
                     while (isActive && isCustomAudioActive.get()) {
@@ -596,17 +640,46 @@ class PriyaLiveVoiceManager(
 
                         val chunk = buffer.copyOf(read)
                         val now = System.currentTimeMillis()
+                        val settings = cachedSettings
+                        val enforceProfile = if (settings.ownerVoiceLockEnabled) settings.ownerVoiceprint else null
+                        val isPlayback = now < audioPlayingUntilMs.get()
 
-                        // If triggered silently via background wake-word and owner never verifies in 6.5s, close silently
+                        // Fast uninterrupted pass-through when Owner Voice Lock is OFF:
+                        // Hardware AEC + NoiseSuppressor cleans room noise in real time with ZERO syllable clipping!
+                        if (enforceProfile == null) {
+                            verifiedOwnerEver.set(true)
+                            val rms = computePcmRms(chunk, read)
+                            if (now - lastStatusPushMs >= 180L) {
+                                lastStatusPushMs = now
+                                val activeSpeech = rms >= 220f
+                                AppStateBus.updateVoiceGateStatus(
+                                    VoiceGateStatus(
+                                        sessionActive = true,
+                                        voiceLockEnabled = false,
+                                        hasProfile = settings.ownerVoiceprint != null,
+                                        similarityPercent = if (activeSpeech) 100 else 0,
+                                        isOwnerMatched = activeSpeech,
+                                        isNoiseBlocked = false,
+                                        statusBn = if (activeSpeech) "সরাসরি কথা শোনা যাচ্ছে" else "অ্যান্টি-নয়েজ প্রস্তুত"
+                                    )
+                                )
+                            }
+
+                            // Suppress low speaker-echo while Priya talks aloud so Gemini doesn't interrupt herself
+                            if (isPlayback && rms < 780f) {
+                                outboundAudioChannel.trySend(if (read == chunkBytes) zeroSilence else ByteArray(read))
+                            } else {
+                                outboundAudioChannel.trySend(chunk)
+                            }
+                            continue
+                        }
+
+                        // Owner Voice Lock ON -> real-time speaker verification
                         if (!verifiedOwnerEver.get() && (now - sessionStartMs) > 6_500L) {
                             Log.d(TAG, "Wake-word triggered without owner verification; closing silently")
                             isCustomAudioActive.set(false)
                             break
                         }
-
-                        val settings = cachedSettings
-                        val enforceProfile = if (settings.ownerVoiceLockEnabled) settings.ownerVoiceprint else null
-                        val isPlayback = now < audioPlayingUntilMs.get()
 
                         val decision = verifier.evaluateChunk(
                             pcm16Bytes = chunk,
@@ -618,13 +691,13 @@ class PriyaLiveVoiceManager(
                         )
 
                         val stateChanged = (decision.isOwnerMatched != wasSendingToGemini)
-                        if (stateChanged || (now - lastStatusPushMs) >= 140L) {
+                        if (stateChanged || (now - lastStatusPushMs) >= 160L) {
                             lastStatusPushMs = now
                             AppStateBus.updateVoiceGateStatus(
                                 VoiceGateStatus(
                                     sessionActive = true,
-                                    voiceLockEnabled = settings.ownerVoiceLockEnabled,
-                                    hasProfile = settings.ownerVoiceprint != null,
+                                    voiceLockEnabled = true,
+                                    hasProfile = true,
                                     similarityPercent = decision.similarityPercent,
                                     isOwnerMatched = decision.isOwnerMatched,
                                     isNoiseBlocked = decision.isNoiseBlocked,
@@ -633,35 +706,37 @@ class PriyaLiveVoiceManager(
                             )
                         }
 
-                        if (decision.isOwnerMatched) {
+                        // Guard barge-in strictly against Priya's own speaker echo
+                        val strongOwnerVoice = decision.isOwnerMatched &&
+                            (!isPlayback || (decision.rmsLevel >= 920f && decision.similarityPercent >= minOf(95, settings.voiceMatchThresholdPercent + 8)))
+
+                        if (strongOwnerVoice) {
                             lastMatchedMs = now
                             verifiedOwnerEver.set(true)
+                            consecutiveBargeInFrames++
 
-                            // Owner barge-in: stop Priya playback immediately
-                            if (isPlayback) {
-                                runCatching {
-                                    audioTrack.pause()
-                                    audioTrack.flush()
-                                    audioTrack.play()
+                            if (isPlayback && consecutiveBargeInFrames >= 2) {
+                                while (playbackChannel.tryReceive().isSuccess) {
+                                    // clear pending AI audio
                                 }
+                                playbackChannel.trySend(PlaybackCommand.Flush)
                                 audioPlayingUntilMs.set(0L)
                                 AppStateBus.updateLiveState(LiveVoiceState.Listening)
                             }
 
                             if (!wasSendingToGemini) {
-                                // Send clean 200ms pre-roll so the first syllable isn't clipped
                                 while (preRoll.isNotEmpty()) {
-                                    val pre = preRoll.removeFirst()
-                                    session.sendAudioRealtime(InlineData(pre, "audio/pcm"))
+                                    outboundAudioChannel.trySend(preRoll.removeFirst())
                                 }
                                 wasSendingToGemini = true
                             }
-                            session.sendAudioRealtime(InlineData(chunk, "audio/pcm"))
-                        } else if (wasSendingToGemini && !decision.isHumanSpeech && (now - lastMatchedMs) < 260L) {
-                            // Brief natural pause/breath inside owner's sentence (260ms max before fast turn end)
-                            session.sendAudioRealtime(InlineData(chunk, "audio/pcm"))
+                            outboundAudioChannel.trySend(chunk)
+                        } else if (wasSendingToGemini && !decision.isHumanSpeech && (now - lastMatchedMs) < 420L) {
+                            // Fluent breath gap inside owner's sentence without chopping words
+                            consecutiveBargeInFrames = 0
+                            outboundAudioChannel.trySend(chunk)
                         } else {
-                            // Blocked stranger voice OR background noise OR ambient silence
+                            consecutiveBargeInFrames = 0
                             if (decision.isHumanSpeech && !decision.isOwnerMatched) {
                                 preRoll.clear()
                             } else if (!decision.isHumanSpeech && !decision.isNoiseBlocked) {
@@ -669,16 +744,9 @@ class PriyaLiveVoiceManager(
                                 preRoll.addLast(chunk)
                             }
 
-                            if (wasSendingToGemini) {
-                                // Immediate 350ms clean zero-silence flush so Gemini's 300ms server VAD triggers right away
-                                repeat(7) {
-                                    session.sendAudioRealtime(InlineData(zeroSilence, "audio/pcm"))
-                                }
-                                wasSendingToGemini = false
-                            } else if (verifiedOwnerEver.get()) {
-                                // Keep audio stream warm with zero-noise packets so WebSocket stays instant
-                                session.sendAudioRealtime(InlineData(zeroSilence, "audio/pcm"))
-                            }
+                            wasSendingToGemini = false
+                            // Maintain steady 1-to-1 50ms silence cadence so server VAD triggers cleanly in ~300ms
+                            outboundAudioChannel.trySend(if (read == chunkBytes) zeroSilence else ByteArray(read))
                         }
                     }
                 }
@@ -690,9 +758,13 @@ class PriyaLiveVoiceManager(
                 }
                 recordJob.join()
                 monitorReceive.cancel()
+                sendJob.cancel()
+                playbackJob.cancel()
             }
         } finally {
             isCustomAudioActive.set(false)
+            outboundAudioChannel.close()
+            playbackChannel.close()
             runCatching { session.stopReceiving() }
             runCatching { session.close() }
             audioInput.release()
@@ -703,6 +775,19 @@ class PriyaLiveVoiceManager(
             }
             AppStateBus.updateLiveState(LiveVoiceState.Idle)
         }
+    }
+
+    private fun computePcmRms(pcm16Bytes: ByteArray, byteCount: Int): Float {
+        val sampleCount = byteCount / 2
+        if (sampleCount <= 0) return 0f
+        var sumSq = 0.0
+        for (i in 0 until sampleCount) {
+            val lo = pcm16Bytes[i * 2].toInt() and 0xFF
+            val hi = pcm16Bytes[i * 2 + 1].toInt()
+            val s = ((hi shl 8) or lo).toShort().toDouble()
+            sumSq += s * s
+        }
+        return sqrt(sumSq / sampleCount).toFloat()
     }
 
     fun stopSession() = stopLiveVoiceSession()
