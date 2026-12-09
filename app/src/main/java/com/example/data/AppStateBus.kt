@@ -1,0 +1,197 @@
+package com.example.data
+
+import android.app.Notification
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+
+object AppStateBus {
+
+    private val _liveState = MutableStateFlow<LiveVoiceState>(LiveVoiceState.Idle)
+    val liveState: StateFlow<LiveVoiceState> = _liveState.asStateFlow()
+
+    private val _wakeWordServiceRunning = MutableStateFlow(false)
+    val wakeWordServiceRunning: StateFlow<Boolean> = _wakeWordServiceRunning.asStateFlow()
+
+    private val _wakeWordListening = MutableStateFlow(false)
+    val wakeWordListening: StateFlow<Boolean> = _wakeWordListening.asStateFlow()
+
+    private val _conversations = MutableStateFlow<List<ConversationEntry>>(emptyList())
+    val conversations: StateFlow<List<ConversationEntry>> = _conversations.asStateFlow()
+
+    private val _capturedMessages = MutableStateFlow<List<CapturedMessage>>(emptyList())
+    val capturedMessages: StateFlow<List<CapturedMessage>> = _capturedMessages.asStateFlow()
+
+    private val _accessibilityConnected = MutableStateFlow(false)
+    val accessibilityConnected: StateFlow<Boolean> = _accessibilityConnected.asStateFlow()
+
+    private val _notificationAccessConnected = MutableStateFlow(false)
+    val notificationAccessConnected: StateFlow<Boolean> = _notificationAccessConnected.asStateFlow()
+
+    private val _overlayGranted = MutableStateFlow(false)
+    val overlayGranted: StateFlow<Boolean> = _overlayGranted.asStateFlow()
+
+    private val _flashlightOn = MutableStateFlow(false)
+    val flashlightOn: StateFlow<Boolean> = _flashlightOn.asStateFlow()
+
+    private val _lastHeardTranscript = MutableStateFlow("")
+    val lastHeardTranscript: StateFlow<String> = _lastHeardTranscript.asStateFlow()
+
+    private val _floatingOrbVisible = MutableStateFlow(false)
+    val floatingOrbVisible: StateFlow<Boolean> = _floatingOrbVisible.asStateFlow()
+
+    private val _lastVisionResult = MutableStateFlow<String?>(null)
+    val lastVisionResult: StateFlow<String?> = _lastVisionResult.asStateFlow()
+
+    private val _incomingCallerLabel = MutableStateFlow<String?>(null)
+    val incomingCallerLabel: StateFlow<String?> = _incomingCallerLabel.asStateFlow()
+
+    private val _wakeWordEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    val wakeWordEvents: SharedFlow<String> = _wakeWordEvents.asSharedFlow()
+
+    // Stores RemoteInput reply actions keyed by CapturedMessage.id
+    private val replyActions = ConcurrentHashMap<String, Notification.Action>()
+
+    // Temporarily unlocked packages (packageName -> unlock timestamp)
+    private val unlockedUntil = ConcurrentHashMap<String, Long>()
+
+    fun updateLiveState(state: LiveVoiceState) {
+        _liveState.value = state
+    }
+
+    fun setWakeWordServiceRunning(running: Boolean) {
+        _wakeWordServiceRunning.value = running
+    }
+
+    fun setWakeWordListening(listening: Boolean) {
+        _wakeWordListening.value = listening
+    }
+
+    fun setLastHeardTranscript(text: String) {
+        _lastHeardTranscript.value = text
+    }
+
+    fun emitWakeWordDetected(phrase: String) {
+        _wakeWordEvents.tryEmit(phrase)
+    }
+
+    fun appendConversation(role: MessageRole, text: String) {
+        if (text.isBlank()) return
+        _conversations.update { current ->
+            val updated = current + ConversationEntry(
+                id = UUID.randomUUID().toString(),
+                role = role,
+                text = text.trim()
+            )
+            updated.takeLast(60)
+        }
+    }
+
+    fun appendOrUpdateStreamingPriya(delta: String) {
+        if (delta.isBlank()) return
+        _conversations.update { current ->
+            val last = current.lastOrNull()
+            if (last != null && last.role == MessageRole.PRIYA &&
+                System.currentTimeMillis() - last.timestampMillis < 4_500L
+            ) {
+                current.dropLast(1) + last.copy(
+                    text = last.text + delta,
+                    timestampMillis = System.currentTimeMillis()
+                )
+            } else {
+                (current + ConversationEntry(
+                    id = UUID.randomUUID().toString(),
+                    role = MessageRole.PRIYA,
+                    text = delta
+                )).takeLast(60)
+            }
+        }
+    }
+
+    fun clearConversations() {
+        _conversations.value = emptyList()
+    }
+
+    fun recordCapturedMessage(message: CapturedMessage, action: Notification.Action?) {
+        if (action != null) {
+            replyActions[message.id] = action
+        }
+        _capturedMessages.update { current ->
+            val filtered = current.filterNot {
+                it.notificationKey == message.notificationKey &&
+                    it.sender == message.sender &&
+                    it.text == message.text
+            }
+            (listOf(message) + filtered).take(40)
+        }
+    }
+
+    fun updateMessageStatus(
+        messageId: String,
+        status: AutoReplyStatus,
+        replyText: String? = null
+    ) {
+        _capturedMessages.update { list ->
+            list.map { msg ->
+                if (msg.id == messageId) {
+                    msg.copy(status = status, replyText = replyText ?: msg.replyText)
+                } else {
+                    msg
+                }
+            }
+        }
+    }
+
+    fun getReplyAction(messageId: String): Notification.Action? = replyActions[messageId]
+
+    fun setAccessibilityConnected(connected: Boolean) {
+        _accessibilityConnected.value = connected
+    }
+
+    fun setNotificationAccessConnected(connected: Boolean) {
+        _notificationAccessConnected.value = connected
+    }
+
+    fun setOverlayGranted(granted: Boolean) {
+        _overlayGranted.value = granted
+    }
+
+    fun setFlashlightOn(on: Boolean) {
+        _flashlightOn.value = on
+    }
+
+    fun markAppTemporarilyUnlocked(packageName: String, durationMs: Long = 180_000L) {
+        unlockedUntil[packageName] = System.currentTimeMillis() + durationMs
+    }
+
+    fun isTemporarilyUnlocked(packageName: String): Boolean {
+        val expiry = unlockedUntil[packageName] ?: return false
+        if (System.currentTimeMillis() > expiry) {
+            unlockedUntil.remove(packageName)
+            return false
+        }
+        return true
+    }
+
+    fun clearTemporaryUnlocks() {
+        unlockedUntil.clear()
+    }
+
+    fun setFloatingOrbVisible(visible: Boolean) {
+        _floatingOrbVisible.value = visible
+    }
+
+    fun setLastVisionResult(result: String?) {
+        _lastVisionResult.value = result
+    }
+
+    fun setIncomingCallerLabel(caller: String?) {
+        _incomingCallerLabel.value = caller
+    }
+}

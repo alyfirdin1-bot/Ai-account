@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Priya AI</string>
+    <string name="accessibility_service_description">প্রিয়া এআই অ্যাসিস্ট্যান্টের মাধ্যমে স্ক্রল করা, বাটনে ক্লিক করা এবং স্মার্ট অ্যাপ লক সিস্টেম পরিচালনা করতে এই অ্যাক্সেসিবিলিটি সার্ভিসটি ব্যবহার করা হয়।</string>
+    <string name="notification_service_label">Priya AI Auto-Reply</string>
+    <string name="fg_channel_name">Priya Background Assistant</string>
+    <string name="fg_channel_desc">ব্যাকগ্রাউন্ড ওয়েক ওয়ার্ড ও লাইভ ভয়েস অ্যাসিস্ট্যান্ট চালু রাখে</string>
+    <string name="hero_orb_desc">প্রিয়া ভয়েস অ্যাসিস্ট্যান্ট অর্ব</string>
+    <string name="nav_voice">ভয়েস</string>
+    <string name="nav_hub">স্মার্ট হাব</string>
+    <string name="nav_messages">মেসেজ</string>
+    <string name="nav_applock">অ্যাপ লক</string>
+    <string name="nav_settings">সেটিংস</string>
+</resources>

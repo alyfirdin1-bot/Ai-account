@@ -1,0 +1,6 @@
+{
+  "name": "Priya AI",
+  "description": "Bengali AI voice assistant with live conversation, background wake word, auto message replies, phone automation, and smart app lock.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
