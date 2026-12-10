@@ -510,7 +510,7 @@ class PriyaLiveVoiceManager(
 
         isCustomAudioActive.set(true)
         val audioPlayingUntilMs = AtomicLong(0L)
-        val verifiedOwnerEver = AtomicBoolean(!silentWaitForOwner)
+        val verifiedOwnerEver = AtomicBoolean(!silentWaitForOwner && cachedSettings.ownerVoiceprint == null)
         val verifier = biometrics.RollingVerifier()
 
         val playbackChannel = Channel<PlaybackCommand>(capacity = Channel.UNLIMITED)
@@ -641,11 +641,10 @@ class PriyaLiveVoiceManager(
                         val chunk = buffer.copyOf(read)
                         val now = System.currentTimeMillis()
                         val settings = cachedSettings
-                        val enforceProfile = if (settings.ownerVoiceLockEnabled) settings.ownerVoiceprint else null
+                        val enforceProfile = if (settings.ownerVoiceLockEnabled || settings.ownerVoiceprint != null) settings.ownerVoiceprint else null
                         val isPlayback = now < audioPlayingUntilMs.get()
 
-                        // Fast uninterrupted pass-through when Owner Voice Lock is OFF:
-                        // Hardware AEC + NoiseSuppressor cleans room noise in real time with ZERO syllable clipping!
+                        // Fast uninterrupted pass-through ONLY when NO voice profile exists at all:
                         if (enforceProfile == null) {
                             verifiedOwnerEver.set(true)
                             val rms = computePcmRms(chunk, read)
@@ -656,7 +655,7 @@ class PriyaLiveVoiceManager(
                                     VoiceGateStatus(
                                         sessionActive = true,
                                         voiceLockEnabled = false,
-                                        hasProfile = settings.ownerVoiceprint != null,
+                                        hasProfile = false,
                                         similarityPercent = if (activeSpeech) 100 else 0,
                                         isOwnerMatched = activeSpeech,
                                         isNoiseBlocked = false,
@@ -674,24 +673,24 @@ class PriyaLiveVoiceManager(
                             continue
                         }
 
-                        // Owner Voice Lock ON -> real-time speaker verification
-                        if (!verifiedOwnerEver.get() && (now - sessionStartMs) > 6_500L) {
-                            Log.d(TAG, "Wake-word triggered without owner verification; closing silently")
-                            isCustomAudioActive.set(false)
-                            break
+                        // Owner Voice Lock ON -> real-time speaker verification gated on enrolled rating
+                        val benchmark = enforceProfile.benchmarkRatingPercent.coerceIn(40, 85)
+                        val targetThreshold = if (settings.voiceMatchThresholdPercent in 40..85) {
+                            minOf(benchmark, settings.voiceMatchThresholdPercent)
+                        } else {
+                            benchmark
                         }
-
                         val decision = verifier.evaluateChunk(
                             pcm16Bytes = chunk,
                             byteCount = read,
                             profile = enforceProfile,
-                            thresholdPercent = settings.voiceMatchThresholdPercent,
+                            thresholdPercent = targetThreshold,
                             strictNoiseFilter = settings.antiNoiseStrictMode,
                             isPlaybackActive = isPlayback
                         )
 
                         val stateChanged = (decision.isOwnerMatched != wasSendingToGemini)
-                        if (stateChanged || (now - lastStatusPushMs) >= 160L) {
+                        if (stateChanged || (now - lastStatusPushMs) >= 120L) {
                             lastStatusPushMs = now
                             AppStateBus.updateVoiceGateStatus(
                                 VoiceGateStatus(
@@ -706,9 +705,9 @@ class PriyaLiveVoiceManager(
                             )
                         }
 
-                        // Guard barge-in strictly against Priya's own speaker echo
-                        val strongOwnerVoice = decision.isOwnerMatched &&
-                            (!isPlayback || (decision.rmsLevel >= 920f && decision.similarityPercent >= minOf(95, settings.voiceMatchThresholdPercent + 8)))
+                        // Guard against barge-in and verify strictly that score is >= targetThreshold (50%)
+                        val strongOwnerVoice = decision.isOwnerMatched && decision.similarityPercent >= targetThreshold &&
+                            (!isPlayback || (decision.rmsLevel >= 850f && decision.similarityPercent >= minOf(90, targetThreshold + 6)))
 
                         if (strongOwnerVoice) {
                             lastMatchedMs = now
@@ -731,21 +730,23 @@ class PriyaLiveVoiceManager(
                                 wasSendingToGemini = true
                             }
                             outboundAudioChannel.trySend(chunk)
-                        } else if (wasSendingToGemini && !decision.isHumanSpeech && (now - lastMatchedMs) < 420L) {
-                            // Fluent breath gap inside owner's sentence without chopping words
+                        } else if (wasSendingToGemini && !decision.isHumanSpeech && (now - lastMatchedMs) < 320L) {
+                            // Fluent brief breath pause inside verified owner's sentence without chopping syllables
                             consecutiveBargeInFrames = 0
                             outboundAudioChannel.trySend(chunk)
                         } else {
                             consecutiveBargeInFrames = 0
                             if (decision.isHumanSpeech && !decision.isOwnerMatched) {
+                                // Block other person immediately and drop pending pre-roll
                                 preRoll.clear()
+                                wasSendingToGemini = false
                             } else if (!decision.isHumanSpeech && !decision.isNoiseBlocked) {
                                 if (preRoll.size >= 4) preRoll.removeFirst()
                                 preRoll.addLast(chunk)
                             }
 
                             wasSendingToGemini = false
-                            // Maintain steady 1-to-1 50ms silence cadence so server VAD triggers cleanly in ~300ms
+                            // Maintain steady silence cadence so Gemini server VAD does not hear other speakers
                             outboundAudioChannel.trySend(if (read == chunkBytes) zeroSilence else ByteArray(read))
                         }
                     }

@@ -207,7 +207,8 @@ data class OwnerVoiceprintProfile(
     val featureVector: List<Float>,
     val baselinePitchHz: Float,
     val sampleCount: Int,
-    val updatedAtMillis: Long = System.currentTimeMillis()
+    val updatedAtMillis: Long = System.currentTimeMillis(),
+    val benchmarkRatingPercent: Int = 50
 )
 
 data class VoiceGateStatus(
@@ -245,8 +246,8 @@ data class AssistantSettings(
     val focusEndTimeMillis: Long = 0L,
     val focusBlockedPackages: Set<String> = emptySet(),
     val financeAutoTrackEnabled: Boolean = true,
-    val ownerVoiceLockEnabled: Boolean = false,
-    val voiceMatchThresholdPercent: Int = 78,
+    val ownerVoiceLockEnabled: Boolean = true,
+    val voiceMatchThresholdPercent: Int = 50,
     val antiNoiseStrictMode: Boolean = true,
     val ownerVoiceprint: OwnerVoiceprintProfile? = null
 )

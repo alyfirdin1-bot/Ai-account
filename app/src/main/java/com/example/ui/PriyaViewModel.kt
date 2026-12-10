@@ -554,9 +554,9 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
                     draftVoiceSamples.clear()
                     _voiceEnrollmentState.value = VoiceEnrollmentUiState(
                         completedSamples = 0,
-                        lastTestResultBn = "ভয়েসপ্রিন্ট সম্পন্ন! পিচ ${profile.baselinePitchHz.toInt()} Hz সেভ হয়েছে।"
+                        lastTestResultBn = "ভয়েস সেভ সম্পন্ন! এআই রেটিং: ${profile.benchmarkRatingPercent}% (পিচ ${profile.baselinePitchHz.toInt()} Hz)। এখন থেকে রেটিং ${profile.benchmarkRatingPercent}% বা তার ওপরে গেলেই প্রিয়ার কাছে কথা পৌঁছাবে।"
                     )
-                    _statusBanner.value = "ভয়েসপ্রিন্ট সেভ হয়েছে — এখন শুধু আপনার কণ্ঠেই প্রিয়া কাজ করবে!"
+                    _statusBanner.value = "ভয়েসপ্রিন্ট সেভ হয়েছে! রেটিং ${profile.benchmarkRatingPercent}% নির্ধারিত হয়েছে—এর উপরে গেলেই প্রিয়া উত্তর দেবে।"
                 } else {
                     _voiceEnrollmentState.update {
                         it.copy(

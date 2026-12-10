@@ -522,17 +522,25 @@ private fun LiveVoiceHeroCard(
             )
 
             AnimatedVisibility(visible = isLive) {
-                val lockActive = settings.ownerVoiceLockEnabled && settings.ownerVoiceprint != null
-                val gateText = when {
-                    lockActive && voiceGateStatus.isOwnerMatched -> "✓ কণ্ঠ ম্যাচ (${voiceGateStatus.similarityPercent}%)"
-                    voiceGateStatus.isNoiseBlocked -> "⊘ নয়েজ ফিল্টার হয়েছে"
-                    lockActive -> "ভয়েস লক চালু • শুধু আপনার কথায় উত্তর দেবে"
-                    else -> "Barge-in সক্রিয় • যেকোনো সময় কথা বলুন"
+                val hasProfile = settings.ownerVoiceprint != null
+                val lockActive = settings.ownerVoiceLockEnabled || hasProfile
+                val enrolledRating = settings.ownerVoiceprint?.benchmarkRatingPercent ?: settings.voiceMatchThresholdPercent
+                val (gateText, gateColor) = when {
+                    lockActive && voiceGateStatus.isOwnerMatched ->
+                        "✓ আপনার কণ্ঠ রেটিং: ${voiceGateStatus.similarityPercent}% (সেভ রেটিং $enrolledRating% পাস করেছে)" to PriyaEmerald
+                    lockActive && voiceGateStatus.similarityPercent in 1 until enrolledRating ->
+                        "⊘ কণ্ঠ রেটিং: ${voiceGateStatus.similarityPercent}% ($enrolledRating%-এর নিচে থাকায় ব্লক)" to PriyaRose
+                    voiceGateStatus.isNoiseBlocked ->
+                        "⊘ ব্যাকগ্রাউন্ড নয়েজ ফিল্টার হয়েছে" to PriyaAmber
+                    lockActive ->
+                        "ভয়েস লক চালু • সেভ রেটিং ($enrolledRating%) এর ওপরে গেলেই প্রিয়া শুনবে" to PriyaTeal
+                    else ->
+                        "Barge-in সক্রিয় • যেকোনো সময় কথা বলুন" to PriyaTeal
                 }
                 Text(
                     text = gateText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = PriyaTeal,
+                    color = gateColor,
                     modifier = Modifier.padding(top = 2.dp)
                 )
             }

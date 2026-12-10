@@ -557,7 +557,7 @@ private fun VoiceBiometricsLockCard(
                     Column {
                         Text("মালিকের ভয়েস লক ও অ্যান্টি-নয়েজ (Voice ID)", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
                         Text(
-                            if (hasProfile) "ভয়েসপ্রিন্ট সেভ আছে (পিচ ${settings.ownerVoiceprint!!.baselinePitchHz.toInt()} Hz)"
+                            if (hasProfile) "ভয়েসপ্রিন্ট সেভ আছে (এআই বেঞ্চমার্ক রেটিং: ${settings.ownerVoiceprint!!.benchmarkRatingPercent}%, পিচ ${settings.ownerVoiceprint!!.baselinePitchHz.toInt()} Hz)"
                             else "শুধু আপনার কণ্ঠের সাথে ম্যাচ হলেই রিয়েল-টাইমে উত্তর দেবে",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (hasProfile) PriyaEmerald else TextSecondary
@@ -579,9 +579,9 @@ private fun VoiceBiometricsLockCard(
                 tag = "anti_noise_strict_switch"
             )
 
-            Text("ভয়েস ম্যাচ কড়াকড়ি (বর্তমান: ${settings.voiceMatchThresholdPercent}%):", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+            Text("ভয়েস ম্যাচ রেটিং লিমিট (বর্তমান: ${settings.voiceMatchThresholdPercent}%):", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(70 to "সহজ ৭০%", 78 to "ব্যালেন্সড ৭৮%", 86 to "কঠোর ৮৬%").forEach { (pct, label) ->
+                listOf(50 to "স্ট্যান্ডার্ড ৫০%", 65 to "কঠোর ৬৫%", 78 to "ম্যাক্সিমাম ৭৮%").forEach { (pct, label) ->
                     FilterChip(
                         selected = settings.voiceMatchThresholdPercent == pct,
                         onClick = { onSetThreshold(pct) },

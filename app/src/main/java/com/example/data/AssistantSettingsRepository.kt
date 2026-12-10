@@ -91,8 +91,8 @@ class AssistantSettingsRepository(private val context: Context) {
             focusEndTimeMillis = prefs[Keys.FOCUS_END_TIME] ?: 0L,
             focusBlockedPackages = prefs[Keys.FOCUS_BLOCKED_PACKAGES] ?: emptySet(),
             financeAutoTrackEnabled = prefs[Keys.FINANCE_AUTO_TRACK_ENABLED] ?: true,
-            ownerVoiceLockEnabled = prefs[Keys.OWNER_VOICE_LOCK_ENABLED] ?: false,
-            voiceMatchThresholdPercent = (prefs[Keys.VOICE_MATCH_THRESHOLD] ?: 78).coerceIn(58, 94),
+            ownerVoiceLockEnabled = prefs[Keys.OWNER_VOICE_LOCK_ENABLED] ?: (prefs[Keys.OWNER_VOICEPRINT_JSON] != null),
+            voiceMatchThresholdPercent = (prefs[Keys.VOICE_MATCH_THRESHOLD] ?: 50).coerceIn(35, 90),
             antiNoiseStrictMode = prefs[Keys.ANTI_NOISE_STRICT_MODE] ?: true,
             ownerVoiceprint = parseVoiceprint(prefs[Keys.OWNER_VOICEPRINT_JSON])
         )
@@ -252,7 +252,7 @@ class AssistantSettingsRepository(private val context: Context) {
 
     suspend fun setVoiceMatchThresholdPercent(percent: Int) {
         context.assistantDataStore.edit {
-            it[Keys.VOICE_MATCH_THRESHOLD] = percent.coerceIn(58, 94)
+            it[Keys.VOICE_MATCH_THRESHOLD] = percent.coerceIn(35, 90)
         }
     }
 
@@ -265,6 +265,7 @@ class AssistantSettingsRepository(private val context: Context) {
             prefs[Keys.OWNER_VOICEPRINT_JSON] = serializeVoiceprint(profile)
             if (autoEnableLock) {
                 prefs[Keys.OWNER_VOICE_LOCK_ENABLED] = true
+                prefs[Keys.VOICE_MATCH_THRESHOLD] = profile.benchmarkRatingPercent.coerceIn(35, 90)
             }
         }
     }
@@ -642,7 +643,8 @@ class AssistantSettingsRepository(private val context: Context) {
                 featureVector = vec,
                 baselinePitchHz = obj.optDouble("baselinePitchHz", 155.0).toFloat(),
                 sampleCount = obj.optInt("sampleCount", 1),
-                updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+                updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis()),
+                benchmarkRatingPercent = obj.optInt("benchmarkRatingPercent", 50)
             )
         }.getOrNull()
     }
@@ -655,6 +657,7 @@ class AssistantSettingsRepository(private val context: Context) {
             put("baselinePitchHz", profile.baselinePitchHz.toDouble())
             put("sampleCount", profile.sampleCount)
             put("updatedAtMillis", profile.updatedAtMillis)
+            put("benchmarkRatingPercent", profile.benchmarkRatingPercent)
         }.toString()
     }
 }
