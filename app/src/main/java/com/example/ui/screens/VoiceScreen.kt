@@ -93,6 +93,7 @@ import com.example.ui.theme.PriyaTeal
 import com.example.ui.theme.PriyaTealDeep
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.ui.components.PriyaAnimeAvatarView
 
 @Composable
 fun VoiceScreen(
@@ -473,53 +474,40 @@ private fun LiveVoiceHeroCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(16.dp),
+                .padding(14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
+            // Live Anime Character Avatar in place of the microphone with acoustic aura and mic badge
             Box(
                 contentAlignment = Alignment.Center,
-                modifier = Modifier.size(106.dp)
+                modifier = Modifier
+                    .size(116.dp)
+                    .clickable { onOrbClick() }
+                    .testTag("live_mic_button")
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val baseR = size.minDimension / 2.6f
+                    val baseR = size.minDimension / 2.2f
                     drawCircle(
-                        color = accentColor.copy(alpha = if (isLive) 0.32f else 0.16f),
+                        color = accentColor.copy(alpha = if (isLive) 0.35f else 0.18f),
                         radius = baseR * pulseScale,
                         style = Stroke(width = 3.dp.toPx())
                     )
                     if (isLive) {
                         drawCircle(
-                            color = PriyaAmber.copy(alpha = 0.22f),
-                            radius = baseR * (pulseScale + 0.16f),
+                            color = PriyaAmber.copy(alpha = 0.25f),
+                            radius = baseR * (pulseScale + 0.14f),
                             style = Stroke(width = 2.dp.toPx())
                         )
                     }
                 }
 
-                Surface(
-                    shape = CircleShape,
-                    color = if (isLive) PriyaRose else PriyaTeal,
-                    shadowElevation = 10.dp,
-                    modifier = Modifier
-                        .size(72.dp)
-                        .clip(CircleShape)
-                        .clickable { onOrbClick() }
-                        .testTag("live_mic_button")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = when {
-                                !hasMicPermission -> Icons.Filled.MicOff
-                                isLive -> Icons.Filled.Stop
-                                else -> Icons.Filled.Mic
-                            },
-                            contentDescription = if (isLive) "লাইভ সেশন থামান" else "লাইভ ভয়েস শুরু করুন",
-                            tint = MidnightVoid,
-                            modifier = Modifier.size(32.dp)
-                        )
-                    }
-                }
+                PriyaAnimeAvatarView(
+                    liveState = liveState,
+                    size = 98.dp,
+                    showMicBadge = true,
+                    hasMicPermission = hasMicPermission
+                )
             }
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -529,40 +517,29 @@ private fun LiveVoiceHeroCard(
                 style = if (liveState is LiveVoiceState.Error) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
                 color = if (liveState is LiveVoiceState.Error) PriyaRose else TextPrimary,
                 textAlign = TextAlign.Center,
-                maxLines = 3,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
 
             AnimatedVisibility(visible = isLive) {
                 val lockActive = settings.ownerVoiceLockEnabled && settings.ownerVoiceprint != null
                 val gateText = when {
-                    lockActive && voiceGateStatus.isOwnerMatched ->
-                        "✓ আপনার কণ্ঠ ম্যাচ (${voiceGateStatus.similarityPercent}%)"
-                    voiceGateStatus.isNoiseBlocked ->
-                        "⊘ ব্যাকগ্রাউন্ড নয়েজ ফিল্টার হয়েছে"
-                    lockActive && voiceGateStatus.similarityPercent > 0 ->
-                        "⊘ অন্য কণ্ঠ ব্লক করা হয়েছে (${voiceGateStatus.similarityPercent}%)"
-                    lockActive ->
-                        "ভয়েস লক চালু • শুধু আপনার কথায় উত্তর দেবে"
-                    settings.antiNoiseStrictMode ->
-                        "অ্যান্টি-নয়েজ ও Barge-in সক্রিয়"
-                    else ->
-                        "Barge-in সক্রিয় • যেকোনো সময় মাঝখানে কথা বলুন"
-                }
-                val gateColor = when {
-                    lockActive && voiceGateStatus.isOwnerMatched -> PriyaEmerald
-                    voiceGateStatus.isNoiseBlocked -> PriyaAmber
-                    lockActive && voiceGateStatus.similarityPercent > 0 -> PriyaRose
-                    else -> PriyaTeal
+                    lockActive && voiceGateStatus.isOwnerMatched -> "✓ কণ্ঠ ম্যাচ (${voiceGateStatus.similarityPercent}%)"
+                    voiceGateStatus.isNoiseBlocked -> "⊘ নয়েজ ফিল্টার হয়েছে"
+                    lockActive -> "ভয়েস লক চালু • শুধু আপনার কথায় উত্তর দেবে"
+                    else -> "Barge-in সক্রিয় • যেকোনো সময় কথা বলুন"
                 }
                 Text(
                     text = gateText,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = gateColor,
-                    modifier = Modifier.padding(top = 4.dp)
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PriyaTeal,
+                    modifier = Modifier.padding(top = 2.dp)
                 )
             }
         }
+
+
+
     }
 }
 
