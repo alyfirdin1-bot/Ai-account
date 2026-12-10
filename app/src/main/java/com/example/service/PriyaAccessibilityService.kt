@@ -553,21 +553,34 @@ class PriyaAccessibilityService : AccessibilityService() {
         return false
     }
 
-    fun readScreenSummary(maxItems: Int = 25): String {
-        val root = rootInActiveWindow
-            ?: return "স্ক্রিনের তথ্য পড়া যাচ্ছে না। Accessibility চালু আছে কিনা দেখুন।"
-        val pkg = root.packageName?.toString().orEmpty()
+    fun readScreenSummary(maxItems: Int = 55): String {
+        val activeRoots = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            windows.mapNotNull { it.root }
+        } else {
+            listOfNotNull(rootInActiveWindow)
+        }
+
+        val primaryRoot = rootInActiveWindow
+        val allRoots = (activeRoots + listOfNotNull(primaryRoot)).distinct()
+        if (allRoots.isEmpty()) {
+            return "স্ক্রিনের তথ্য পড়া যাচ্ছে না। Accessibility অনুমতি দেওয়া আছে কি না বা স্ক্রিন লক আছে কি না দেখুন।"
+        }
+
+        val pkg = primaryRoot?.packageName?.toString().orEmpty()
         val appName = if (pkg.isNotBlank()) resolveAppLabel(pkg) else "বর্তমান স্ক্রিন"
 
         val items = LinkedHashSet<String>()
-        collectReadableLabels(root, items, maxItems)
-        if (items.isEmpty()) {
-            return "$appName খোলা আছে, কিন্তু পড়া যায় এমন কোনো টেক্সট পাওয়া যায়নি।"
+        for (root in allRoots) {
+            collectReadableLabelsRecursive(root, items, maxItems)
         }
-        return "বর্তমান অ্যাপ: $appName\nস্ক্রিনের বিষয়বস্তু:\n" + items.joinToString(" | ")
+
+        if (items.isEmpty()) {
+            return "$appName খোলা আছে, কিন্তু স্ক্রিনে কোনো টেক্সট বা লেবেল পাওয়া যায়নি।"
+        }
+        return "বর্তমান অ্যাপ: $appName\nস্ক্রিনের সম্পূর্ণ বিষয়বস্তু (${items.size}টি আইটেম):\n" + items.joinToString(" | ")
     }
 
-    private fun collectReadableLabels(
+    private fun collectReadableLabelsRecursive(
         node: AccessibilityNodeInfo?,
         out: MutableSet<String>,
         maxItems: Int
@@ -575,17 +588,26 @@ class PriyaAccessibilityService : AccessibilityService() {
         if (node == null || out.size >= maxItems) return
         val text = node.text?.toString()?.trim().orEmpty()
         val desc = node.contentDescription?.toString()?.trim().orEmpty()
+        val hint = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            node.hintText?.toString()?.trim().orEmpty()
+        } else ""
+
         val label = when {
             text.isNotEmpty() -> text
             desc.isNotEmpty() -> desc
+            hint.isNotEmpty() -> "[$hint]"
             else -> ""
         }
-        if (label.length in 2..120) {
+        if (label.length in 1..180) {
             out.add(label)
         }
+
         for (i in 0 until node.childCount) {
             if (out.size >= maxItems) break
-            collectReadableLabels(node.getChild(i), out, maxItems)
+            try {
+                collectReadableLabelsRecursive(node.getChild(i), out, maxItems)
+            } catch (_: Exception) {
+            }
         }
     }
 
