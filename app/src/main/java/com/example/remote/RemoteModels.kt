@@ -1,0 +1,28 @@
+package com.example.remote
+
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.ServerTimestamp
+
+data class RemoteSession(
+    @DocumentId val deviceId: String = "",
+    val deviceName: String = "",
+    val isOnline: Boolean = true,
+    val screenShareActive: Boolean = false,
+    val remoteControlActive: Boolean = false,
+    val lastAction: String = "NONE",
+    val touchX: Float = 0f,
+    val touchY: Float = 0f,
+    val extraText: String = "",
+    val actionTimestampMillis: Long = 0L,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+data class RemoteCommand(
+    @DocumentId val commandId: String = "",
+    val action: String = "TAP", // TAP, SWIPE, BACK, HOME, RECENTS, TYPE, REQUEST_SCREEN_SHARE
+    val x: Float = 0f,
+    val y: Float = 0f,
+    val extraText: String = "",
+    val timestampMillis: Long = 0L
+)

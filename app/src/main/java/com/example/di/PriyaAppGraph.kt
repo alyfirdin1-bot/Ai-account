@@ -80,6 +80,11 @@ class PriyaAppGraph private constructor(context: Context) {
     val appLockOverlayManager = AppLockOverlayManager(appContext, settingsRepository)
     val floatingOrbManager = FloatingOrbManager(appContext, settingsRepository, voiceManager)
 
+    val firestoreDb = com.google.firebase.firestore.FirebaseFirestore.getInstance(
+        appContext.getString(com.example.R.string.firestore_database_id)
+    )
+    val remoteControllerSync = com.example.remote.RemoteControllerSync(appContext, firestoreDb)
+
     companion object {
         @Volatile
         private var instance: PriyaAppGraph? = null

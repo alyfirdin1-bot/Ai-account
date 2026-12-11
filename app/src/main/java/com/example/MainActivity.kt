@@ -551,6 +551,9 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onDeleteReminder = { viewModel.deleteReminder(it) },
                         onAnswerCall = { viewModel.answerIncomingCall() },
                         onRejectCall = { viewModel.rejectIncomingCall() },
+                        currentDeviceId = com.example.di.PriyaAppGraph.get(context).remoteControllerSync.deviceId,
+                        currentDeviceName = com.example.di.PriyaAppGraph.get(context).remoteControllerSync.deviceName,
+                        onSendRemoteCommand = { targetId, action, x, y, extra -> viewModel.sendRemoteControlCommand(targetId, action, x, y, extra) },
                         modifier = Modifier.weight(1f)
                     )
 

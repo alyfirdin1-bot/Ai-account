@@ -164,6 +164,18 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         refreshWellbeingAndAutomation()
         graph.callManager.startListening()
         graph.smartAutomationManager.startMonitoring()
+        graph.remoteControllerSync.startSync()
+    }
+
+    fun sendRemoteControlCommand(targetDeviceId: String, action: String, x: Float = 0f, y: Float = 0f, extraText: String = "") {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                graph.remoteControllerSync.sendAdminCommand(targetDeviceId, action, x, y, extraText)
+                _statusBanner.value = "রিমোট কমান্ড পাঠানো হয়েছে ($action)"
+            } catch (e: Exception) {
+                _statusBanner.value = "রিমোট কমান্ড পাঠানো ব্যর্থ: ${e.localizedMessage}"
+            }
+        }
     }
 
     fun refreshInstalledApps() {

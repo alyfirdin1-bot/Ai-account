@@ -63,6 +63,7 @@ import com.example.ui.screens.hub.smartHubAiSquadSection
 import com.example.ui.screens.hub.smartHubAiVisionSection
 import com.example.ui.screens.hub.smartHubAutomationSection
 import com.example.ui.screens.hub.smartHubFinanceSection
+import com.example.ui.screens.hub.smartHubRemoteControlSection
 import com.example.ui.screens.hub.smartHubSecuritySection
 import com.example.ui.theme.MidnightSurfaceVariant
 import com.example.ui.theme.MidnightVoid
@@ -78,7 +79,8 @@ private enum class HubSection(val labelBn: String, val tag: String) {
     AI_VISION("এআই ও ভিশন", "hub_sec_ai"),
     SECURITY("নিরাপত্তা ও SOS", "hub_sec_security"),
     FINANCE("ফিন্যান্স ও নোটস", "hub_sec_finance"),
-    AUTOMATION("রুটিন ও মেমোরি", "hub_sec_auto")
+    AUTOMATION("রুটিন ও মেমোরি", "hub_sec_auto"),
+    REMOTE("রিমোট কন্ট্রোল", "hub_sec_remote")
 }
 
 @Composable
@@ -172,6 +174,9 @@ fun SmartHubScreen(
     onDeleteReminder: (String) -> Unit,
     onAnswerCall: () -> Unit,
     onRejectCall: () -> Unit,
+    currentDeviceId: String = "",
+    currentDeviceName: String = "",
+    onSendRemoteCommand: (String, String, Float, Float, String) -> Unit = { _, _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var activeSection by remember { mutableStateOf(HubSection.AI_SQUAD) }
@@ -358,6 +363,12 @@ fun SmartHubScreen(
                 onRunRoutineMacro = onRunRoutineMacro,
                 onAddMemory = onAddMemory,
                 onDeleteMemory = onDeleteMemory
+            )
+
+            HubSection.REMOTE -> smartHubRemoteControlSection(
+                currentDeviceId = currentDeviceId,
+                currentDeviceName = currentDeviceName,
+                onSendCommand = onSendRemoteCommand
             )
         }
     }
