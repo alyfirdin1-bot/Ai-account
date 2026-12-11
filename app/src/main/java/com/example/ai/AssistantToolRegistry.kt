@@ -32,6 +32,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import java.text.SimpleDateFormat
 import java.util.Date
+import com.example.data.AiSquadAgent
 import java.util.Locale
 import java.util.UUID
 
@@ -54,7 +55,8 @@ class AssistantToolRegistry(
         context, settingsRepository, deviceController, sosGuardianManager
     ),
     private val advancedAiService: PriyaAdvancedAiService = PriyaAdvancedAiService(context),
-    private val imageGenerator: PriyaImageGenerator = PriyaImageGenerator(context)
+    private val imageGenerator: PriyaImageGenerator = PriyaImageGenerator(context),
+    private val aiSquadManager: AiSquadManager = AiSquadManager(context, settingsRepository)
 ) {
 
     val declarations: List<FunctionDeclaration> = listOf(
@@ -291,6 +293,21 @@ class AssistantToolRegistry(
             name = "generate_ai_image",
             description = "Generates an AI image from a prompt.",
             parameters = mapOf("prompt" to Schema.string("Image prompt."))
+        ),
+        FunctionDeclaration(
+            name = "assign_task_to_ai_agent",
+            description = "Assigns any task to one of the 4 specialized AI squad agents: 'aryan' (Coding & Tech), 'maya' (Creative Writing, Poetry, Letters), 'siyam' (Deep Research, Study & Science), or 'niloy' (Task Planning, Schedules & Business). The agent finishes the work and stores it in the AI Task Box.",
+            parameters = mapOf(
+                "agent" to Schema.string("Agent id or name: 'aryan'|'maya'|'siyam'|'niloy'"),
+                "task_prompt" to Schema.string("The task description to execute.")
+            )
+        ),
+        FunctionDeclaration(
+            name = "get_completed_tasks_from_box",
+            description = "Retrieves completed work and deliverables stored in the AI Task Box by Aryan, Maya, Siyam, or Niloy.",
+            parameters = mapOf(
+                "query" to Schema.string("Agent name ('aryan'|'maya'|'siyam'|'niloy') or task topic keyword to retrieve.")
+            )
         )
     )
 
@@ -705,6 +722,43 @@ class AssistantToolRegistry(
                         is ImageGenUiState.Success -> resultPayload(true, "ছবি তৈরি সম্পন্ন হয়েছে এবং স্মার্ট হাবে দেখানো হচ্ছে। ক্যাপশন: ${state.captionBn}")
                         is ImageGenUiState.Error -> resultPayload(false, state.message)
                         else -> resultPayload(false, "ছবি তৈরি করা যায়নি।")
+                    }
+                }
+
+                "assign_task_to_ai_agent" -> {
+                    val agentQuery = call.argString("agent")
+                    val taskPrompt = call.argString("task_prompt")
+                    val agent = AiSquadAgent.findByName(agentQuery) ?: AiSquadAgent.ARYAN
+                    logToolBadge("${agent.nameBn}-কে কাজ দেওয়া হচ্ছে")
+                    val execResult = aiSquadManager.executeTask(agent, taskPrompt)
+                    if (execResult.isSuccess) {
+                        val task = execResult.getOrThrow()
+                        resultPayload(
+                            true,
+                            "এআই সদস্য ${task.agentNameBn} (${agent.roleTitleBn}) সফলভাবে কাজটি সম্পন্ন করেছে এবং এআই টাস্ক বক্সে সংরক্ষিত রাখা হয়েছে। কাজের আউটপুট:\n${task.outputContent.take(500)}"
+                        )
+                    } else {
+                        resultPayload(
+                            false,
+                            "${agent.nameBn}-এর কাজটি সম্পন্ন করতে সমস্যা হয়েছে: ${execResult.exceptionOrNull()?.message}"
+                        )
+                    }
+                }
+
+                "get_completed_tasks_from_box" -> {
+                    val query = call.argString("query")
+                    logToolBadge("টাস্ক বক্স অনুসন্ধান")
+                    val matchedTask = aiSquadManager.findTaskByQuery(query)
+                    if (matchedTask != null) {
+                        resultPayload(
+                            true,
+                            "টাস্ক বক্স থেকে ${matchedTask.agentNameBn}-এর করা কাজ পাওয়া গেছে:\n\nটাস্ক: ${matchedTask.promptTitle}\n\nফলাফল:\n${matchedTask.outputContent}"
+                        )
+                    } else {
+                        resultPayload(
+                            false,
+                            "টাস্ক বক্সে '$query' সংক্রান্ত কোনো কাজ পাওয়া যায়নি।"
+                        )
                     }
                 }
 

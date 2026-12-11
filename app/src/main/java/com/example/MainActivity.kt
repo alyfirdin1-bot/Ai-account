@@ -147,6 +147,8 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
     val appUsageStats by viewModel.appUsageStats.collectAsStateWithLifecycle()
     val currentWifiSsid by viewModel.currentWifiSsid.collectAsStateWithLifecycle()
     val incomingCallerLabel by viewModel.incomingCallerLabel.collectAsStateWithLifecycle()
+    val squadTasks by viewModel.squadTasks.collectAsStateWithLifecycle()
+    val squadBusyState by viewModel.squadBusyState.collectAsStateWithLifecycle()
     val isTextBusy by viewModel.isTextBusy.collectAsStateWithLifecycle()
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionsStatus.collectAsStateWithLifecycle()
@@ -448,6 +450,11 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                     PriyaTab.HUB -> SmartHubScreen(
                         settings = settings,
                         permissions = permissions,
+                        squadTasks = squadTasks,
+                        squadBusyState = squadBusyState,
+                        onAssignSquadTask = { agent, p -> viewModel.assignTaskToSquad(agent, p) },
+                        onDeleteSquadTask = { viewModel.deleteSquadTask(it) },
+                        onClearSquadTasks = { viewModel.clearSquadTasks() },
                         floatingOrbVisible = floatingOrbVisible,
                         isVisionBusy = isVisionBusy,
                         lastVisionResult = lastVisionResult,

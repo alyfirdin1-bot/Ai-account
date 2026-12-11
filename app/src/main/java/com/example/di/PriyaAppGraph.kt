@@ -53,6 +53,7 @@ class PriyaAppGraph private constructor(context: Context) {
     val meetingRecorderManager = MeetingRecorderManager(appContext)
     val advancedAiService = PriyaAdvancedAiService(appContext)
     val imageGenerator = PriyaImageGenerator(appContext)
+    val aiSquadManager = com.example.ai.AiSquadManager(appContext, settingsRepository)
 
     val toolRegistry = AssistantToolRegistry(
         context = appContext,
@@ -65,7 +66,8 @@ class PriyaAppGraph private constructor(context: Context) {
         focusGuardManager = focusGuardManager,
         smartAutomationManager = smartAutomationManager,
         advancedAiService = advancedAiService,
-        imageGenerator = imageGenerator
+        imageGenerator = imageGenerator,
+        aiSquadManager = aiSquadManager
     )
 
     val voiceManager = PriyaLiveVoiceManager(

@@ -52,11 +52,14 @@ import com.example.data.InterpreterTurn
 import com.example.data.IntruderLogEntry
 import com.example.data.MeetingSummaryResult
 import com.example.data.MemoryItem
+import com.example.data.AiSquadAgent
+import com.example.data.AiSquadTaskItem
 import com.example.data.SmartReminder
 import com.example.data.SmartRule
 import com.example.data.VoiceNote
 import com.example.ui.SystemPermissionsStatus
 import com.example.ui.VoiceEnrollmentUiState
+import com.example.ui.screens.hub.smartHubAiSquadSection
 import com.example.ui.screens.hub.smartHubAiVisionSection
 import com.example.ui.screens.hub.smartHubAutomationSection
 import com.example.ui.screens.hub.smartHubFinanceSection
@@ -71,6 +74,7 @@ import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
 private enum class HubSection(val labelBn: String, val tag: String) {
+    AI_SQUAD("৪টি এআই স্কোয়াড", "hub_sec_squad"),
     AI_VISION("এআই ও ভিশন", "hub_sec_ai"),
     SECURITY("নিরাপত্তা ও SOS", "hub_sec_security"),
     FINANCE("ফিন্যান্স ও নোটস", "hub_sec_finance"),
@@ -81,6 +85,11 @@ private enum class HubSection(val labelBn: String, val tag: String) {
 fun SmartHubScreen(
     settings: AssistantSettings,
     permissions: SystemPermissionsStatus,
+    squadTasks: List<AiSquadTaskItem> = emptyList(),
+    squadBusyState: Map<String, Boolean> = emptyMap(),
+    onAssignSquadTask: (AiSquadAgent, String) -> Unit = { _, _ -> },
+    onDeleteSquadTask: (String) -> Unit = {},
+    onClearSquadTasks: () -> Unit = {},
     floatingOrbVisible: Boolean,
     isVisionBusy: Boolean,
     lastVisionResult: String?,
@@ -162,7 +171,7 @@ fun SmartHubScreen(
     onRejectCall: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    var activeSection by remember { mutableStateOf(HubSection.AI_VISION) }
+    var activeSection by remember { mutableStateOf(HubSection.AI_SQUAD) }
 
     LazyColumn(
         modifier = modifier
@@ -177,7 +186,7 @@ fun SmartHubScreen(
                 Text("স্মার্ট হাব ও অ্যাডভান্সড সিস্টেম", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "ভিশন, AI ইমেজ, দোভাষী, SOS ও অ্যান্টি-থেফট, ফিন্যান্স এবং অটো-রুটিন।",
+                    "৪টি এআই স্কোয়াড ও টাস্ক বক্স, ভিশন, AI ইমেজ, দোভাষী, SOS, ফিন্যান্স এবং অটো-রুটিন।",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
@@ -243,6 +252,14 @@ fun SmartHubScreen(
         }
 
         when (activeSection) {
+            HubSection.AI_SQUAD -> smartHubAiSquadSection(
+                squadTasks = squadTasks,
+                squadBusyState = squadBusyState,
+                onAssignTask = onAssignSquadTask,
+                onDeleteTask = onDeleteSquadTask,
+                onClearTasks = onClearSquadTasks
+            )
+
             HubSection.AI_VISION -> smartHubAiVisionSection(
                 settings = settings,
                 permissions = permissions,

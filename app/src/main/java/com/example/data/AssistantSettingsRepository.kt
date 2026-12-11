@@ -62,6 +62,7 @@ class AssistantSettingsRepository(private val context: Context) {
         val INTRUDERS_JSON = stringPreferencesKey("intruders_json")
         val SMART_RULES_JSON = stringPreferencesKey("smart_rules_json")
         val USAGE_LIMITS_JSON = stringPreferencesKey("usage_limits_json")
+        val AI_SQUAD_TASKS_JSON = stringPreferencesKey("ai_squad_tasks_json")
     }
 
     val settingsFlow: Flow<AssistantSettings> = context.assistantDataStore.data.map { prefs ->
@@ -126,6 +127,10 @@ class AssistantSettingsRepository(private val context: Context) {
         parseUsageLimits(prefs[Keys.USAGE_LIMITS_JSON])
     }
 
+    val squadTasksFlow: Flow<List<AiSquadTaskItem>> = context.assistantDataStore.data.map { prefs ->
+        parseSquadTasks(prefs[Keys.AI_SQUAD_TASKS_JSON])
+    }
+
     suspend fun getCurrentSettings(): AssistantSettings = settingsFlow.first()
     suspend fun getCurrentMemories(): List<MemoryItem> = memoriesFlow.first()
     suspend fun getCurrentNotes(): List<VoiceNote> = voiceNotesFlow.first()
@@ -134,6 +139,29 @@ class AssistantSettingsRepository(private val context: Context) {
     suspend fun getCurrentIntruders(): List<IntruderLogEntry> = intrudersFlow.first()
     suspend fun getCurrentSmartRules(): List<SmartRule> = smartRulesFlow.first()
     suspend fun getCurrentUsageLimits(): List<AppUsageLimit> = usageLimitsFlow.first()
+    suspend fun getCurrentSquadTasks(): List<AiSquadTaskItem> = squadTasksFlow.first()
+
+    suspend fun addSquadTask(task: AiSquadTaskItem) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseSquadTasks(prefs[Keys.AI_SQUAD_TASKS_JSON]).toMutableList()
+            current.removeAll { it.id == task.id }
+            current.add(0, task)
+            prefs[Keys.AI_SQUAD_TASKS_JSON] = serializeSquadTasks(current.take(100))
+        }
+    }
+
+    suspend fun deleteSquadTask(id: String) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseSquadTasks(prefs[Keys.AI_SQUAD_TASKS_JSON]).filterNot { it.id == id }
+            prefs[Keys.AI_SQUAD_TASKS_JSON] = serializeSquadTasks(current)
+        }
+    }
+
+    suspend fun clearSquadTasks() {
+        context.assistantDataStore.edit { prefs ->
+            prefs.remove(Keys.AI_SQUAD_TASKS_JSON)
+        }
+    }
 
     suspend fun setVoice(voice: AssistantVoice) {
         context.assistantDataStore.edit { it[Keys.VOICE_ID] = voice.id }
@@ -660,4 +688,42 @@ class AssistantSettingsRepository(private val context: Context) {
             put("benchmarkRatingPercent", profile.benchmarkRatingPercent)
         }.toString()
     }
+
+    private fun parseSquadTasks(raw: String?): List<AiSquadTaskItem> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { idx ->
+                val obj = arr.getJSONObject(idx)
+                AiSquadTaskItem(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
+                    agentId = obj.optString("agentId", "aryan"),
+                    agentNameBn = obj.optString("agentNameBn", "আরিয়ান"),
+                    promptTitle = obj.optString("promptTitle", ""),
+                    outputContent = obj.optString("outputContent", ""),
+                    timestampMillis = obj.optLong("timestampMillis", System.currentTimeMillis()),
+                    isDelivered = obj.optBoolean("isDelivered", false),
+                    category = obj.optString("category", "টাস্ক")
+                )
+            }
+        }.getOrElse { emptyList() }
+    }
+
+    private fun serializeSquadTasks(tasks: List<AiSquadTaskItem>): String {
+        val arr = JSONArray()
+        for (t in tasks) {
+            arr.put(JSONObject().apply {
+                put("id", t.id)
+                put("agentId", t.agentId)
+                put("agentNameBn", t.agentNameBn)
+                put("promptTitle", t.promptTitle)
+                put("outputContent", t.outputContent)
+                put("timestampMillis", t.timestampMillis)
+                put("isDelivered", t.isDelivered)
+                put("category", t.category)
+            })
+        }
+        return arr.toString()
+    }
 }
+

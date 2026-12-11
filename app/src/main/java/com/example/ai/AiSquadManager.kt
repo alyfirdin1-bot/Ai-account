@@ -1,0 +1,130 @@
+package com.example.ai
+
+import android.content.Context
+import android.util.Log
+import com.example.data.AiSquadAgent
+import com.example.data.AiSquadTaskItem
+import com.example.data.AssistantSettingsRepository
+import com.google.firebase.Firebase
+import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.content
+import com.google.firebase.ai.type.generationConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.util.UUID
+
+private const val TAG = "AiSquadManager"
+private const val PRIMARY_TIMEOUT_MS = 22_000L
+private const val FALLBACK_TIMEOUT_MS = 30_000L
+
+class AiSquadManager(
+    private val context: Context,
+    private val settingsRepository: AssistantSettingsRepository
+) {
+    suspend fun executeTask(
+        agent: AiSquadAgent,
+        taskPrompt: String
+    ): Result<AiSquadTaskItem> = withContext(Dispatchers.IO) {
+        val cleanPrompt = taskPrompt.trim()
+        if (cleanPrompt.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("কাজের বিবরণ ফাঁকা রাখা যাবে না।"))
+        }
+
+        try {
+            val resultText = runWithModelFallback(
+                systemInstructionText = agent.systemPrompt,
+                userPrompt = cleanPrompt
+            )
+
+            val taskItem = AiSquadTaskItem(
+                id = UUID.randomUUID().toString(),
+                agentId = agent.id,
+                agentNameBn = agent.nameBn,
+                promptTitle = cleanPrompt,
+                outputContent = resultText,
+                timestampMillis = System.currentTimeMillis(),
+                isDelivered = true,
+                category = agent.roleTitleBn
+            )
+
+            settingsRepository.addSquadTask(taskItem)
+            Log.d(TAG, "Task successfully generated and stored by agent ${agent.nameBn}")
+            Result.success(taskItem)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Agent ${agent.nameBn} task execution failed", e)
+            val friendlyMsg = when {
+                e.message?.contains("quota", ignoreCase = true) == true -> "এআই কোটা শেষ। একটু পরে আবার চেষ্টা করুন।"
+                e.message?.contains("timeout", ignoreCase = true) == true -> "ইন্টারনেট স্লো থাকার কারণে সময় বেশি লেগেছে।"
+                else -> e.localizedMessage ?: "কাজটি সম্পন্ন করা যায়নি।"
+            }
+            Result.failure(Exception(friendlyMsg))
+        }
+    }
+
+    private suspend fun runWithModelFallback(
+        systemInstructionText: String,
+        userPrompt: String
+    ): String {
+        val primaryModel = Firebase.ai.generativeModel(
+            modelName = "gemini-2.5-flash",
+            generationConfig = generationConfig {
+                maxOutputTokens = 3000
+                temperature = 0.7f
+            },
+            systemInstruction = content { text(systemInstructionText) }
+        )
+
+        val fallbackModel = Firebase.ai.generativeModel(
+            modelName = "gemini-3.5-flash-lite",
+            generationConfig = generationConfig {
+                maxOutputTokens = 2500
+                temperature = 0.7f
+            },
+            systemInstruction = content { text(systemInstructionText) }
+        )
+
+        val userContent = content { text(userPrompt) }
+
+        return try {
+            withTimeout(PRIMARY_TIMEOUT_MS) {
+                val resp = primaryModel.generateContent(userContent)
+                val out = resp.text.orEmpty().trim()
+                if (out.isBlank()) throw IllegalStateException("খালি রেসপন্স এসেছে")
+                out
+            }
+        } catch (e: Exception) {
+            if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
+            Log.w(TAG, "Primary squad model failed; trying fallback lite model: ${e.message}")
+            withTimeout(FALLBACK_TIMEOUT_MS) {
+                val resp = fallbackModel.generateContent(userContent)
+                val out = resp.text.orEmpty().trim()
+                if (out.isBlank()) throw IllegalStateException("ফ্রি এআই রেসপন্স খালি এসেছে")
+                out
+            }
+        }
+    }
+
+    suspend fun findTaskByQuery(query: String): AiSquadTaskItem? {
+        val tasks = settingsRepository.getCurrentSquadTasks()
+        if (tasks.isEmpty()) return null
+
+        val clean = query.trim().lowercase()
+        // 1. Direct agent match
+        val matchedAgent = AiSquadAgent.findByName(clean)
+        if (matchedAgent != null) {
+            val agentTask = tasks.firstOrNull { it.agentId.equals(matchedAgent.id, ignoreCase = true) }
+            if (agentTask != null) return agentTask
+        }
+
+        // 2. Keyword match in prompt or output
+        return tasks.firstOrNull { task ->
+            task.promptTitle.lowercase().contains(clean) ||
+                task.outputContent.lowercase().contains(clean) ||
+                clean.contains(task.promptTitle.lowercase())
+        } ?: tasks.firstOrNull()
+    }
+}

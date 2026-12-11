@@ -13,6 +13,8 @@ import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.ai.ImageAspectOption
+import com.example.data.AiSquadAgent
+import com.example.data.AiSquadTaskItem
 import com.example.data.AntiTheftState
 import com.example.data.AppStateBus
 import com.example.data.AppUsageLimit
@@ -97,6 +99,12 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
 
     val usageLimits: StateFlow<List<AppUsageLimit>> = graph.settingsRepository.usageLimitsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val squadTasks: StateFlow<List<AiSquadTaskItem>> = graph.settingsRepository.squadTasksFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    private val _squadBusyState = MutableStateFlow<Map<String, Boolean>>(emptyMap())
+    val squadBusyState: StateFlow<Map<String, Boolean>> = _squadBusyState.asStateFlow()
 
     val liveState: StateFlow<LiveVoiceState> = AppStateBus.liveState
     val conversations: StateFlow<List<ConversationEntry>> = AppStateBus.conversations
@@ -815,7 +823,45 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
             _statusBanner.value = "নতুন অ্যাপ লক পিন সেট হয়েছে।"
         }
     }
-    fun toggleLockedPackage(packageName: String) { viewModelScope.launch { graph.settingsRepository.toggleLockedPackage(packageName) } }
+    fun assignTaskToSquad(agent: AiSquadAgent, taskPrompt: String) {
+        val cleanPrompt = taskPrompt.trim()
+        if (cleanPrompt.isBlank()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            _squadBusyState.update { it + (agent.id to true) }
+            _statusBanner.value = "${agent.nameBn} কাজটি তৈরি করছে..."
+            try {
+                val res = graph.aiSquadManager.executeTask(agent, cleanPrompt)
+                if (res.isSuccess) {
+                    _statusBanner.value = "${agent.nameBn}-এর কাজ সম্পন্ন হয়ে এআই টাস্ক বক্সে জমা হয়েছে।"
+                } else {
+                    _statusBanner.value = "${agent.nameBn}-এর কাজে সমস্যা: ${res.exceptionOrNull()?.message}"
+                }
+            } catch (e: Exception) {
+                _statusBanner.value = e.localizedMessage ?: "কাজ সম্পন্ন করা যায়নি।"
+            } finally {
+                _squadBusyState.update { it + (agent.id to false) }
+            }
+        }
+    }
+
+    fun deleteSquadTask(id: String) {
+        viewModelScope.launch {
+            graph.settingsRepository.deleteSquadTask(id)
+            _statusBanner.value = "টাস্ক বক্স থেকে কাজটি মুছে ফেলা হয়েছে।"
+        }
+    }
+
+    fun clearSquadTasks() {
+        viewModelScope.launch {
+            graph.settingsRepository.clearSquadTasks()
+            _statusBanner.value = "টাস্ক বক্স সম্পূর্ণ খালি করা হয়েছে।"
+        }
+    }
+
+    fun toggleLockedPackage(packageName: String) {
+        viewModelScope.launch { graph.settingsRepository.toggleLockedPackage(packageName) }
+    }
+
     fun dismissBanner() { _statusBanner.value = null }
 
     private fun decodeUriBitmap(uri: Uri): Bitmap? {
