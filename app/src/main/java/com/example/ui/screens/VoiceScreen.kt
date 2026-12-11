@@ -46,6 +46,8 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -76,6 +78,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.AiSquadAgent
 import com.example.data.AssistantSettings
 import com.example.data.ConversationEntry
 import com.example.data.LiveVoiceState
@@ -100,6 +103,7 @@ fun VoiceScreen(
     settings: AssistantSettings,
     liveState: LiveVoiceState,
     voiceGateStatus: VoiceGateStatus,
+    activeSquadSpeaker: AiSquadAgent?,
     conversations: List<ConversationEntry>,
     wakeWordServiceRunning: Boolean,
     wakeWordListening: Boolean,
@@ -107,6 +111,7 @@ fun VoiceScreen(
     hasMicPermission: Boolean,
     onRequestMicPermission: () -> Unit,
     onToggleLiveVoice: () -> Unit,
+    onSwitchSpeaker: (AiSquadAgent?) -> Unit,
     onSendTextCommand: (String) -> Unit,
     onClearConversations: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -256,6 +261,14 @@ fun VoiceScreen(
                 onOrbClick = {
                     if (!hasMicPermission) onRequestMicPermission() else onToggleLiveVoice()
                 }
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            // Live Squad Speaker Switcher Bar
+            LiveSquadSpeakerBar(
+                activeSquadSpeaker = activeSquadSpeaker,
+                onSwitchSpeaker = onSwitchSpeaker
             )
 
             Spacer(modifier = Modifier.height(10.dp))
@@ -612,6 +625,8 @@ private fun ConversationBubble(entry: ConversationEntry) {
         }
 
         MessageRole.PRIYA -> {
+            val name = entry.speakerName ?: "প্রিয়া"
+            val color = entry.speakerColorHex?.let { Color(it) } ?: PriyaTeal
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.Start
@@ -621,14 +636,14 @@ private fun ConversationBubble(entry: ConversationEntry) {
                     color = MidnightCard,
                     modifier = Modifier
                         .widthIn(max = 310.dp)
-                        .border(1.dp, MidnightOutline, RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp))
+                        .border(1.dp, color.copy(alpha = 0.5f), RoundedCornerShape(18.dp, 18.dp, 18.dp, 4.dp))
                 ) {
                     Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                         Text(
-                            text = "প্রিয়া",
+                            text = name,
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.Bold,
-                            color = PriyaTeal
+                            color = color
                         )
                         Spacer(modifier = Modifier.height(2.dp))
                         Text(
@@ -637,6 +652,87 @@ private fun ConversationBubble(entry: ConversationEntry) {
                             color = TextPrimary
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun LiveSquadSpeakerBar(
+    activeSquadSpeaker: AiSquadAgent?,
+    onSwitchSpeaker: (AiSquadAgent?) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MidnightCard,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, MidnightOutline, RoundedCornerShape(16.dp))
+    ) {
+        Column(modifier = Modifier.padding(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "লাইভ ভয়েস স্পিকার:",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = (activeSquadSpeaker?.composeColor ?: PriyaTeal).copy(alpha = 0.15f)
+                ) {
+                    Text(
+                        text = activeSquadSpeaker?.let { "${it.nameBn} (${it.roleTitleBn})" } ?: "প্রিয়া (প্রধান অ্যাসিস্ট্যান্ট)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = activeSquadSpeaker?.composeColor ?: PriyaTeal,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                // Priya Chip
+                FilterChip(
+                    selected = activeSquadSpeaker == null,
+                    onClick = { onSwitchSpeaker(null) },
+                    label = { Text("প্রিয়া 👑") },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = PriyaTeal,
+                        selectedLabelColor = MidnightVoid,
+                        containerColor = MidnightSurfaceVariant,
+                        labelColor = TextPrimary
+                    ),
+                    modifier = Modifier.testTag("speaker_chip_priya")
+                )
+
+                AiSquadAgent.entries.forEach { agent ->
+                    val selected = activeSquadSpeaker == agent
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSwitchSpeaker(agent) },
+                        label = { Text(agent.nameBn) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = agent.composeColor,
+                            selectedLabelColor = MidnightVoid,
+                            containerColor = MidnightSurfaceVariant,
+                            labelColor = TextPrimary
+                        ),
+                        modifier = Modifier.testTag("speaker_chip_${agent.id}")
+                    )
                 }
             }
         }

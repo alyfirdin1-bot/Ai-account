@@ -15,6 +15,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import com.example.data.AiSquadAgent
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -124,6 +125,7 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
     val intruderLogs by viewModel.intruderLogs.collectAsStateWithLifecycle()
     val smartRules by viewModel.smartRules.collectAsStateWithLifecycle()
     val liveState by viewModel.liveState.collectAsStateWithLifecycle()
+    val activeSquadSpeaker by viewModel.activeSquadSpeaker.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val capturedMessages by viewModel.capturedMessages.collectAsStateWithLifecycle()
     val wakeWordServiceRunning by viewModel.wakeWordServiceRunning.collectAsStateWithLifecycle()
@@ -219,6 +221,12 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
     ) {
         hasLocationPermission = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
         viewModel.refreshWellbeingAndAutomation()
+    }
+
+    val cameraPermLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) {
+        viewModel.refreshSystemPermissions()
     }
 
     val callScreeningRoleLauncher = rememberLauncherForActivityResult(
@@ -340,6 +348,10 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
         )
     }
 
+    val requestCameraPerm = {
+        cameraPermLauncher.launch(Manifest.permission.CAMERA)
+    }
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val useRail = maxWidth >= 600.dp
 
@@ -433,6 +445,7 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         settings = settings,
                         liveState = liveState,
                         voiceGateStatus = voiceGateStatus,
+                        activeSquadSpeaker = activeSquadSpeaker,
                         conversations = conversations,
                         wakeWordServiceRunning = wakeWordServiceRunning,
                         wakeWordListening = wakeWordListening,
@@ -440,6 +453,7 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         hasMicPermission = hasMicPermission,
                         onRequestMicPermission = requestMicAndNotif,
                         onToggleLiveVoice = { viewModel.toggleLiveVoiceSession() },
+                        onSwitchSpeaker = { viewModel.switchLiveSpeaker(it) },
                         onSendTextCommand = { viewModel.sendTextCommand(it) },
                         onClearConversations = { viewModel.clearConversations() },
                         onOpenSettings = { currentTab = PriyaTab.SETTINGS },
@@ -511,7 +525,10 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onSetMotionGuard = { viewModel.setMotionGuard(it) },
                         onStopAntiTheftAlarm = { viewModel.stopAntiTheftAlarm() },
                         onToggleIntruderSelfie = { viewModel.setIntruderSelfieEnabled(it) },
+                        onDeleteIntruderLog = { viewModel.deleteIntruderLog(it) },
                         onClearIntruderLogs = { viewModel.clearIntruderLogs() },
+                        onTestIntruderCapture = { viewModel.testIntruderCapture() },
+                        onRequestCameraPermission = requestCameraPerm,
                         onStartFocusSession = { viewModel.startFocusSession(it) },
                         onStopFocusSession = { viewModel.stopFocusSession() },
                         onSetAppDailyLimit = { pkg, name, mins -> viewModel.setAppDailyLimit(pkg, name, mins) },
@@ -556,9 +573,15 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         settings = settings,
                         permissions = permissions,
                         installedApps = installedApps,
+                        intruderLogs = intruderLogs,
                         onToggleAppLockMaster = { viewModel.setAppLockEnabled(it) },
                         onUpdatePin = { viewModel.updateAppLockPin(it) },
                         onTogglePackageLocked = { viewModel.toggleLockedPackage(it) },
+                        onToggleIntruderSelfie = { viewModel.setIntruderSelfieEnabled(it) },
+                        onDeleteIntruderLog = { viewModel.deleteIntruderLog(it) },
+                        onClearIntruderLogs = { viewModel.clearIntruderLogs() },
+                        onTestIntruderCapture = { viewModel.testIntruderCapture() },
+                        onRequestCameraPermission = requestCameraPerm,
                         onOpenAccessibilitySettings = openAccessibility,
                         onOpenOverlaySettings = openOverlaySettings,
                         modifier = Modifier.weight(1f)

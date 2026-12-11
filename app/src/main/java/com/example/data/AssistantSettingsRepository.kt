@@ -401,8 +401,22 @@ class AssistantSettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun deleteIntruderLog(id: String) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseIntruders(prefs[Keys.INTRUDERS_JSON])
+            current.firstOrNull { it.id == id }?.let { entry ->
+                runCatching { java.io.File(entry.imagePath).delete() }
+            }
+            val updated = current.filterNot { it.id == id }
+            prefs[Keys.INTRUDERS_JSON] = serializeIntruders(updated)
+        }
+    }
+
     suspend fun clearIntruderLogs() {
         context.assistantDataStore.edit { prefs ->
+            parseIntruders(prefs[Keys.INTRUDERS_JSON]).forEach { entry ->
+                runCatching { java.io.File(entry.imagePath).delete() }
+            }
             prefs[Keys.INTRUDERS_JSON] = "[]"
         }
     }

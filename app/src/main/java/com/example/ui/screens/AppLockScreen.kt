@@ -48,7 +48,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AssistantSettings
 import com.example.data.InstalledAppInfo
+import com.example.data.IntruderLogEntry
 import com.example.ui.SystemPermissionsStatus
+import com.example.ui.components.IntruderSelfieVaultCard
 import com.example.ui.theme.MidnightCard
 import com.example.ui.theme.MidnightOutline
 import com.example.ui.theme.MidnightVoid
@@ -62,9 +64,15 @@ fun AppLockScreen(
     settings: AssistantSettings,
     permissions: SystemPermissionsStatus,
     installedApps: List<InstalledAppInfo>,
+    intruderLogs: List<IntruderLogEntry> = emptyList(),
     onToggleAppLockMaster: (Boolean) -> Unit,
     onUpdatePin: (String) -> Unit,
     onTogglePackageLocked: (String) -> Unit,
+    onToggleIntruderSelfie: (Boolean) -> Unit = {},
+    onDeleteIntruderLog: (String) -> Unit = {},
+    onClearIntruderLogs: () -> Unit = {},
+    onTestIntruderCapture: () -> Unit = {},
+    onRequestCameraPermission: () -> Unit = {},
     onOpenAccessibilitySettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
     modifier: Modifier = Modifier
@@ -254,6 +262,20 @@ fun AppLockScreen(
                     }
                 }
             }
+        }
+
+        // Intruder Selfie Guard & Photo Vault
+        item {
+            IntruderSelfieVaultCard(
+                intruderSelfieEnabled = settings.intruderSelfieEnabled,
+                cameraGranted = permissions.cameraGranted,
+                intruderLogs = intruderLogs,
+                onToggleIntruderSelfie = onToggleIntruderSelfie,
+                onDeleteIntruderLog = onDeleteIntruderLog,
+                onClearIntruderLogs = onClearIntruderLogs,
+                onTestIntruderCapture = onTestIntruderCapture,
+                onRequestCameraPermission = onRequestCameraPermission
+            )
         }
 
         // Search installed apps

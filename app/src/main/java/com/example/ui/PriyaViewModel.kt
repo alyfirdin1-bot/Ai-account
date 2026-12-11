@@ -59,7 +59,8 @@ data class SystemPermissionsStatus(
     val notificationAccessEnabled: Boolean = false,
     val overlayGranted: Boolean = false,
     val batteryUnrestricted: Boolean = false,
-    val usageStatsGranted: Boolean = false
+    val usageStatsGranted: Boolean = false,
+    val cameraGranted: Boolean = false
 )
 
 data class VoiceEnrollmentUiState(
@@ -107,6 +108,7 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     val squadBusyState: StateFlow<Map<String, Boolean>> = _squadBusyState.asStateFlow()
 
     val liveState: StateFlow<LiveVoiceState> = AppStateBus.liveState
+    val activeSquadSpeaker: StateFlow<AiSquadAgent?> = AppStateBus.activeSquadSpeaker
     val conversations: StateFlow<List<ConversationEntry>> = AppStateBus.conversations
     val capturedMessages: StateFlow<List<CapturedMessage>> = AppStateBus.capturedMessages
     val wakeWordServiceRunning: StateFlow<Boolean> = AppStateBus.wakeWordServiceRunning
@@ -177,6 +179,10 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         val accessibility = isAccessibilityServiceEnabled() || AppStateBus.accessibilityConnected.value
         val notificationAccess = isNotificationListenerEnabled() || AppStateBus.notificationAccessConnected.value
         val usageStats = graph.focusGuardManager.hasUsageStatsPermission()
+        val camera = androidx.core.content.ContextCompat.checkSelfPermission(
+            appContext,
+            android.Manifest.permission.CAMERA
+        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
 
         AppStateBus.setOverlayGranted(overlay)
         _permissionsStatus.value = SystemPermissionsStatus(
@@ -184,7 +190,8 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
             notificationAccessEnabled = notificationAccess,
             overlayGranted = overlay,
             batteryUnrestricted = batteryUnrestricted,
-            usageStatsGranted = usageStats
+            usageStatsGranted = usageStats,
+            cameraGranted = camera
         )
     }
 
@@ -504,8 +511,22 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch { graph.settingsRepository.setIntruderSelfieEnabled(enabled) }
     }
 
+    fun deleteIntruderLog(id: String) {
+        viewModelScope.launch { graph.settingsRepository.deleteIntruderLog(id) }
+    }
+
     fun clearIntruderLogs() {
         viewModelScope.launch { graph.settingsRepository.clearIntruderLogs() }
+    }
+
+    fun testIntruderCapture() {
+        refreshSystemPermissions()
+        if (!_permissionsStatus.value.cameraGranted) {
+            _statusBanner.value = "ইন্ট্রুডার সেলফির জন্য ক্যামেরা পারমিশন প্রয়োজন।"
+            return
+        }
+        _statusBanner.value = "ফ্রন্ট ক্যামেরায় টেস্ট সেলফি তোলা হচ্ছে..."
+        graph.intruderCapture.captureSilentFrontPhoto(appContext.packageName, "টেস্ট সেলফি")
     }
 
     fun updateSosConfig(enabled: Boolean, phrase: String, contactName: String, contactPhone: String) {
@@ -860,6 +881,12 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleLockedPackage(packageName: String) {
         viewModelScope.launch { graph.settingsRepository.toggleLockedPackage(packageName) }
+    }
+
+    fun switchLiveSpeaker(agent: AiSquadAgent?) {
+        AppStateBus.setActiveSquadSpeaker(agent)
+        val name = agent?.let { "${it.nameBn} (${it.roleTitleBn})" } ?: "প্রিয়া"
+        _statusBanner.value = "লাইভ ভয়েস স্পিকার পরিবর্তিত হয়ে এখন '$name'-এর সাথে যুক্ত।"
     }
 
     fun dismissBanner() { _statusBanner.value = null }

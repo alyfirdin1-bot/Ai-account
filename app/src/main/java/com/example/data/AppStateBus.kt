@@ -16,6 +16,9 @@ object AppStateBus {
     private val _liveState = MutableStateFlow<LiveVoiceState>(LiveVoiceState.Idle)
     val liveState: StateFlow<LiveVoiceState> = _liveState.asStateFlow()
 
+    private val _activeSquadSpeaker = MutableStateFlow<AiSquadAgent?>(null)
+    val activeSquadSpeaker: StateFlow<AiSquadAgent?> = _activeSquadSpeaker.asStateFlow()
+
     private val _wakeWordServiceRunning = MutableStateFlow(false)
     val wakeWordServiceRunning: StateFlow<Boolean> = _wakeWordServiceRunning.asStateFlow()
 
@@ -104,13 +107,32 @@ object AppStateBus {
         _wakeWordEvents.tryEmit(phrase)
     }
 
-    fun appendConversation(role: MessageRole, text: String) {
+    fun setActiveSquadSpeaker(agent: AiSquadAgent?) {
+        _activeSquadSpeaker.value = agent
+    }
+
+    fun appendConversation(
+        role: MessageRole,
+        text: String,
+        speakerName: String? = null,
+        speakerColorHex: Long? = null
+    ) {
         if (text.isBlank()) return
+        val active = _activeSquadSpeaker.value
+        val resolvedName = speakerName ?: if (role == MessageRole.PRIYA) {
+            active?.let { "${it.nameBn} (${it.roleTitleBn})" } ?: "প্রিয়া"
+        } else null
+        val resolvedColor = speakerColorHex ?: if (role == MessageRole.PRIYA) {
+            active?.colorHex ?: 0xFF2DD4BFL
+        } else null
+
         _conversations.update { current ->
             val updated = current + ConversationEntry(
                 id = UUID.randomUUID().toString(),
                 role = role,
-                text = text.trim()
+                text = text.trim(),
+                speakerName = resolvedName,
+                speakerColorHex = resolvedColor
             )
             updated.takeLast(60)
         }
@@ -125,6 +147,14 @@ object AppStateBus {
     private fun appendOrUpdateStreamingTurn(role: MessageRole, delta: String) {
         if (delta.isEmpty()) return
         val now = System.currentTimeMillis()
+        val active = _activeSquadSpeaker.value
+        val resolvedName = if (role == MessageRole.PRIYA) {
+            active?.let { "${it.nameBn} (${it.roleTitleBn})" } ?: "প্রিয়া"
+        } else null
+        val resolvedColor = if (role == MessageRole.PRIYA) {
+            active?.colorHex ?: 0xFF2DD4BFL
+        } else null
+
         _conversations.update { current ->
             val last = current.lastOrNull()
             if (last != null && last.role == role && (now - last.timestampMillis) < 8_000L) {
@@ -135,7 +165,9 @@ object AppStateBus {
                 }
                 current.dropLast(1) + last.copy(
                     text = merged.trimStart(),
-                    timestampMillis = now
+                    timestampMillis = now,
+                    speakerName = resolvedName,
+                    speakerColorHex = resolvedColor
                 )
             } else {
                 val trimmed = delta.trimStart()
@@ -145,7 +177,9 @@ object AppStateBus {
                     (current + ConversationEntry(
                         id = UUID.randomUUID().toString(),
                         role = role,
-                        text = trimmed
+                        text = trimmed,
+                        speakerName = resolvedName,
+                        speakerColorHex = resolvedColor
                     )).takeLast(60)
                 }
             }
@@ -154,20 +188,28 @@ object AppStateBus {
 
     fun upsertStreamingPriyaMessage(entryId: String, fullText: String) {
         if (fullText.isBlank()) return
+        val active = _activeSquadSpeaker.value
+        val resolvedName = active?.let { "${it.nameBn} (${it.roleTitleBn})" } ?: "প্রিয়া"
+        val resolvedColor = active?.colorHex ?: 0xFF2DD4BFL
+
         _conversations.update { current ->
             val index = current.indexOfLast { it.id == entryId }
             if (index >= 0) {
                 current.toMutableList().apply {
                     this[index] = this[index].copy(
                         text = fullText.trimStart(),
-                        timestampMillis = System.currentTimeMillis()
+                        timestampMillis = System.currentTimeMillis(),
+                        speakerName = resolvedName,
+                        speakerColorHex = resolvedColor
                     )
                 }
             } else {
                 (current + ConversationEntry(
                     id = entryId,
                     role = MessageRole.PRIYA,
-                    text = fullText.trimStart()
+                    text = fullText.trimStart(),
+                    speakerName = resolvedName,
+                    speakerColorHex = resolvedColor
                 )).takeLast(60)
             }
         }

@@ -133,14 +133,27 @@ class PriyaLiveVoiceManager(
         } else {
             "\nস্মার্ট মেমোরি: " + memories.take(10).joinToString(" | ")
         }
+        val activeAgent = AppStateBus.activeSquadSpeaker.value
+        val personaInstruction = if (activeAgent != null) {
+            """
+            ⚠️ বর্তমানে তুমি 'প্রিয়া' নন, বরং স্পেশালিস্ট এআই সদস্য '${activeAgent.nameBn}' (${activeAgent.roleTitleBn}) হিসেবে লাইভ কথা বলছ!
+            ${activeAgent.systemPrompt}
+            - ইউজারের যেকোনো লাইভ কথায় সরাসরি ${activeAgent.nameBn}-এর ব্যক্তিত্ব ও দক্ষতা অনুযায়ী উত্তর দাও।
+            """.trimIndent()
+        } else {
+            """
+            তুমি 'প্রিয়া' — বুদ্ধিমতী, দ্রুত ও আন্তরিক বাংলা পার্সোনাল এআই অ্যাসিস্ট্যান্ট।
+            - ইউজার যে ভাষায় বলবে (প্রধানত স্বাভাবিক সংক্ষিপ্ত বাংলায়) সরাসরি ও প্রাণবন্ত উত্তর দাও। অপ্রয়োজনীয় ভূমিকা ছাড়াই ২-৩ বাক্যে উত্তর দাও।
+            - কোনো ইউজার যদি আরিয়ান, মায়া, সিয়াম বা নিলয়ের সাথে কথা বলতে চায়, তবে অবিলম্বে switch_live_voice_speaker টুল কল করো।
+            """.trimIndent()
+        }
 
         return content {
             text(
                 """
-                তুমি 'প্রিয়া' — বুদ্ধিমতী, দ্রুত ও আন্তরিক বাংলা পার্সোনাল এআই অ্যাসিস্ট্যান্ট।
-                - ইউজার যে ভাষায় বলবে (প্রধানত স্বাভাবিক সংক্ষিপ্ত বাংলায়) সরাসরি ও প্রাণবন্ত উত্তর দাও। অপ্রয়োজনীয় ভূমিকা ছাড়াই ২-৩ বাক্যে উত্তর দাও।
+                $personaInstruction
                 - ফোন বা অ্যাপের কাজের জন্য সরাসরি সঠিক টুল কল করো:
-                  • অ্যাপ খোলা/বন্ধ: open_app, close_or_exit_app।
+                  • অ্যাপ খোলা/বন্ধ: open_app, close_or_exit_app, switch_live_voice_speaker, assign_task_to_ai_agent, get_completed_tasks_from_box।
                   • সার্চ/UI এজেন্ট: search_anywhere -> inspect_interactive_ui দিয়ে @(x%,y%) দেখে click_text বা tap_screen_coordinates, type_text_on_screen।
                   • স্ক্রিন পড়া/অনুবাদ/অ্যাকশন: read_screen_content, translate_screen_to_bengali, accessibility_action।
                   • কল/মেসেজ: make_call, answer_incoming_call, reject_or_end_call, send_message, read_recent_messages।

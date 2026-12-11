@@ -46,7 +46,9 @@ data class ConversationEntry(
     val id: String,
     val role: MessageRole,
     val text: String,
-    val timestampMillis: Long = System.currentTimeMillis()
+    val timestampMillis: Long = System.currentTimeMillis(),
+    val speakerName: String? = null,
+    val speakerColorHex: Long? = null
 )
 
 enum class AutoReplyStatus {

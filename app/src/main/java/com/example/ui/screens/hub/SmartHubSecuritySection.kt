@@ -3,11 +3,9 @@ package com.example.ui.screens.hub
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,17 +14,13 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraFront
 import androidx.compose.material.icons.filled.Emergency
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.HourglassTop
@@ -57,9 +51,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
@@ -70,6 +61,7 @@ import com.example.data.AssistantSettings
 import com.example.data.IntruderLogEntry
 import com.example.ui.SystemPermissionsStatus
 import com.example.ui.VoiceEnrollmentUiState
+import com.example.ui.components.IntruderSelfieVaultCard
 import com.example.ui.theme.MidnightCard
 import com.example.ui.theme.MidnightOutline
 import com.example.ui.theme.MidnightSurfaceVariant
@@ -81,10 +73,6 @@ import com.example.ui.theme.PriyaSky
 import com.example.ui.theme.PriyaTeal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 fun LazyListScope.smartHubSecuritySection(
@@ -109,7 +97,10 @@ fun LazyListScope.smartHubSecuritySection(
     onSetMotionGuard: (Boolean) -> Unit,
     onStopAntiTheftAlarm: () -> Unit,
     onToggleIntruderSelfie: (Boolean) -> Unit,
+    onDeleteIntruderLog: (String) -> Unit,
     onClearIntruderLogs: () -> Unit,
+    onTestIntruderCapture: () -> Unit,
+    onRequestCameraPermission: () -> Unit,
     onStartFocusSession: (Int) -> Unit,
     onStopFocusSession: () -> Unit,
     onSetAppDailyLimit: (String, String, Int) -> Unit,
@@ -198,67 +189,16 @@ fun LazyListScope.smartHubSecuritySection(
 
     // 3. Intruder Selfie Vault
     item {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MidnightCard,
-            modifier = Modifier
-                .widthIn(max = 680.dp)
-                .fillMaxWidth()
-                .border(1.dp, MidnightOutline, RoundedCornerShape(22.dp))
-        ) {
-            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Row(modifier = Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.CameraFront, contentDescription = null, tint = PriyaSky)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Column {
-                            Text("ইন্ট্রুডার সেলফি গার্ড", style = MaterialTheme.typography.titleMedium, color = TextPrimary)
-                            Text("অ্যাপ লকে ভুল পিন দিলে ফ্রন্ট ক্যামেরায় ছবি তুলবে", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                        }
-                    }
-                    Switch(
-                        checked = settings.intruderSelfieEnabled,
-                        onCheckedChange = onToggleIntruderSelfie,
-                        colors = SwitchDefaults.colors(checkedTrackColor = PriyaTeal)
-                    )
-                }
-
-                if (intruderLogs.isEmpty()) {
-                    Text("এখনো কোনো ভুল পিনের ছবি পাওয়া যায়নি।", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                } else {
-                    val fmt = remember { SimpleDateFormat("dd MMM hh:mm a", Locale.getDefault()) }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        items(intruderLogs, key = { it.id }) { entry ->
-                            val bmp = remember(entry.imagePath) {
-                                val f = File(entry.imagePath)
-                                if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
-                            }
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MidnightSurfaceVariant,
-                                modifier = Modifier.width(135.dp)
-                            ) {
-                                Column(modifier = Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                    if (bmp != null) {
-                                        Image(
-                                            bitmap = bmp.asImageBitmap(),
-                                            contentDescription = "অনুপ্রবেশকারীর ছবি",
-                                            contentScale = ContentScale.Crop,
-                                            modifier = Modifier.fillMaxWidth().height(110.dp).clip(RoundedCornerShape(10.dp))
-                                        )
-                                    }
-                                    Text(entry.appLabel, style = MaterialTheme.typography.labelMedium, color = PriyaAmber, maxLines = 1)
-                                    Text(fmt.format(Date(entry.timestampMillis)), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                }
-                            }
-                        }
-                    }
-                    OutlinedButton(onClick = onClearIntruderLogs) {
-                        Text("সব ছবি মুছুন", color = PriyaRose)
-                    }
-                }
-            }
-        }
+        IntruderSelfieVaultCard(
+            intruderSelfieEnabled = settings.intruderSelfieEnabled,
+            cameraGranted = permissions.cameraGranted,
+            intruderLogs = intruderLogs,
+            onToggleIntruderSelfie = onToggleIntruderSelfie,
+            onDeleteIntruderLog = onDeleteIntruderLog,
+            onClearIntruderLogs = onClearIntruderLogs,
+            onTestIntruderCapture = onTestIntruderCapture,
+            onRequestCameraPermission = onRequestCameraPermission
+        )
     }
 
     // 4. Digital Wellbeing & Focus / Game Guard

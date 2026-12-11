@@ -308,6 +308,15 @@ class AssistantToolRegistry(
             parameters = mapOf(
                 "query" to Schema.string("Agent name ('aryan'|'maya'|'siyam'|'niloy') or task topic keyword to retrieve.")
             )
+        ),
+        FunctionDeclaration(
+            name = "switch_live_voice_speaker",
+            description = "Switches the active live voice speaker and persona directly to one of the 4 specialized AI squad agents ('aryan' - Coding & Tech, 'maya' - Creative Writing & Poetry, 'siyam' - Deep Research & Study, 'niloy' - Task Planning & Business) or back to 'priya' (Default Master Assistant). Call this whenever the user asks to talk directly to Aryan, Maya, Siyam, Niloy, or Priya.",
+            parameters = mapOf(
+                "speaker" to Schema.string("'aryan'|'maya'|'siyam'|'niloy'|'priya'"),
+                "reason" to Schema.string("Reason or requested task.")
+            ),
+            optionalParameters = listOf("reason")
         )
     )
 
@@ -760,6 +769,28 @@ class AssistantToolRegistry(
                             "টাস্ক বক্সে '$query' সংক্রান্ত কোনো কাজ পাওয়া যায়নি।"
                         )
                     }
+                }
+
+                "switch_live_voice_speaker" -> {
+                    val speakerQuery = call.argString("speaker").lowercase()
+                    val targetAgent = when {
+                        speakerQuery.contains("aryan") || speakerQuery.contains("আরিয়ান") || speakerQuery.contains("code") -> AiSquadAgent.ARYAN
+                        speakerQuery.contains("maya") || speakerQuery.contains("মায়া") || speakerQuery.contains("write") -> AiSquadAgent.MAYA
+                        speakerQuery.contains("siyam") || speakerQuery.contains("সিয়াম") || speakerQuery.contains("study") -> AiSquadAgent.SIYAM
+                        speakerQuery.contains("niloy") || speakerQuery.contains("নিলয়") || speakerQuery.contains("plan") -> AiSquadAgent.NILOY
+                        else -> null
+                    }
+                    AppStateBus.setActiveSquadSpeaker(targetAgent)
+                    val label = targetAgent?.let { "লাইভ স্পিকার: ${it.nameBn} (${it.roleTitleBn})" } ?: "লাইভ স্পিকার: প্রিয়া"
+                    logToolBadge(label)
+                    val greeting = when (targetAgent) {
+                        AiSquadAgent.ARYAN -> "হ্যাঁ, আমি আরিয়ান বলছি! আপনার কোড, অ্যাপ তৈরি, বাগ ফিক্স বা যেকোনো টেক সমস্যার দায়িত্ব আমাকে দিন। বলুন কী কাজ করতে হবে?"
+                        AiSquadAgent.MAYA -> "নমস্কার/সালাম! আমি মায়া চলে এসেছি। বলুন কী সুন্দর কবিতা, চিঠি, দরখাস্ত বা কনটেন্ট লিখতে হবে?"
+                        AiSquadAgent.SIYAM -> "হ্যালো! আমি সিয়াম আপনার সাথে লাইভ আছি। বিজ্ঞান, পড়াশোনা বা রিসার্চের কোন বিষয়ে জানতে চান বলুন।"
+                        AiSquadAgent.NILOY -> "হ্যালো! আমি নিলয়। আপনার দৈনন্দিন রুটিন, বাজেট বা বিজনেস প্ল্যান সাজিয়ে দিতে আমি তৈরি। বলুন কী প্ল্যান করব?"
+                        null -> "হ্যাঁ, আমি প্রিয়া আছি আপনার সাথে। বলুন কী সাহায্য করতে পারি?"
+                    }
+                    resultPayload(true, greeting)
                 }
 
                 else -> resultPayload(false, "অজানা ফাংশন: ${call.name}")
