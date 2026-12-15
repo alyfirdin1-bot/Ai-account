@@ -475,6 +475,7 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onClearConversations = { viewModel.clearConversations() },
                         onOpenSettings = { currentTab = PriyaTab.SETTINGS },
                         onOpenVoiceLockSetup = { currentTab = PriyaTab.HUB },
+                        onSendMediaUri = { uri -> viewModel.analyzePickedImageUri(uri, "এই ছবি বা ভিডিওটি দেখে বিস্তারিত বিশ্লেষণ করো") },
                         modifier = Modifier.weight(1f)
                     )
 
