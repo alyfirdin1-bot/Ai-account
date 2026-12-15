@@ -75,6 +75,7 @@ fun AppLockScreen(
     onRequestCameraPermission: () -> Unit = {},
     onOpenAccessibilitySettings: () -> Unit,
     onOpenOverlaySettings: () -> Unit,
+    onIgnoreBatteryOptimizations: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -172,6 +173,40 @@ fun AppLockScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        // Battery Optimization Fix Card
+        item {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MidnightCard,
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxWidth()
+                    .border(1.dp, PriyaTeal.copy(alpha = 0.5f), RoundedCornerShape(20.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "ব্যাকগ্রাউন্ড প্রসেস ও ব্যাটারি অপ্টিমাইজেশন ফিক্স",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = PriyaTeal
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "অ্যান্ড্রয়েড যেন ব্যাটারি বাঁচাতে অ্যাপ লক সার্ভিস বন্ধ না করে, সেজন্য ব্যাকগ্রাউন্ড রেস্ট্রিকশন অফ করুন।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = onIgnoreBatteryOptimizations,
+                        colors = ButtonDefaults.buttonColors(containerColor = PriyaTeal, contentColor = MidnightVoid),
+                        modifier = Modifier.fillMaxWidth().minimumInteractiveComponentSize()
+                    ) {
+                        Text("ব্যাটারি অপ্টিমাইজেশন বন্ধ করুন (ফিক্স)")
                     }
                 }
             }

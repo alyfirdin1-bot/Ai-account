@@ -178,12 +178,27 @@ class PriyaNotificationListenerService : NotificationListenerService() {
 
             AppStateBus.updateMessageStatus(capturedId, AutoReplyStatus.AI_DRAFTING)
             try {
-                val aiReply = graph.voiceManager.generateAutoReplyDraft(
-                    appLabel = appLabel,
-                    sender = sender,
-                    incomingText = messageText,
-                    styleInstruction = settings.autoReplyInstruction
-                )
+                val lowerMsg = messageText.lowercase()
+                val aiReply = if (lowerMsg.contains("ভিডিও") || lowerMsg.contains("video") || lowerMsg.contains("movie") || lowerMsg.contains("x.vibeos") || lowerMsg.contains("কনটেন্ট")) {
+                    val randomVideo = com.example.device.GalleryMediaHelper.getRandomVideoFromGallery(applicationContext)
+                    if (randomVideo != null) {
+                        "এই নাও তোমার কাঙ্ক্ষিত ভিডিও: ${randomVideo.title} (গ্যালারি থেকে স্বয়ংক্রিয়ভাবে পাঠানো হলো)"
+                    } else {
+                        graph.voiceManager.generateAutoReplyDraft(
+                            appLabel = appLabel,
+                            sender = sender,
+                            incomingText = messageText,
+                            styleInstruction = settings.autoReplyInstruction
+                        )
+                    }
+                } else {
+                    graph.voiceManager.generateAutoReplyDraft(
+                        appLabel = appLabel,
+                        sender = sender,
+                        incomingText = messageText,
+                        styleInstruction = settings.autoReplyInstruction
+                    )
+                }
                 if (aiReply.isNotBlank()) {
                     synchronized(dedupeLock) {
                         recentSentReplies["${sbn.packageName}|${aiReply.lowercase()}"] = System.currentTimeMillis()

@@ -319,6 +319,23 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
         )
     }
 
+    val openBatteryOptimization = {
+        try {
+            val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                data = Uri.parse("package:${context.packageName}")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            try {
+                val fallbackIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(fallbackIntent)
+            } catch (_: Exception) {}
+        }
+    }
+
     @SuppressLint("BatteryLife")
     val requestBatteryUnrestricted = {
         context.startActivity(
@@ -587,6 +604,7 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onRequestCameraPermission = requestCameraPerm,
                         onOpenAccessibilitySettings = openAccessibility,
                         onOpenOverlaySettings = openOverlaySettings,
+                        onIgnoreBatteryOptimizations = openBatteryOptimization,
                         modifier = Modifier.weight(1f)
                     )
 
