@@ -2,8 +2,10 @@ package com.example.remote
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Context
 import android.content.Intent
 import android.graphics.Path
+import android.media.AudioManager
 import android.os.Bundle
 import android.util.Log
 import android.view.accessibility.AccessibilityNodeInfo
@@ -29,7 +31,6 @@ object RemoteControlExecutor {
                 Log.d(TAG, "Remote TAP at ($absX, $absY)")
             }
             "SWIPE" -> {
-                // x and y represent start, extraText (if formatted as "endX,endY") can represent end
                 val startX = x * screenW
                 val startY = y * screenH
                 val parts = extraText?.split(",")
@@ -53,6 +54,36 @@ object RemoteControlExecutor {
             }
             "RECENTS" -> {
                 service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_RECENTS)
+            }
+            "NOTIFICATIONS" -> {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)
+            }
+            "QUICK_SETTINGS" -> {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS)
+            }
+            "POWER_DIALOG" -> {
+                service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG)
+            }
+            "VOLUME_UP" -> {
+                val audioManager = service.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI)
+            }
+            "VOLUME_DOWN" -> {
+                val audioManager = service.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                audioManager?.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI)
+            }
+            "OPEN_APP" -> {
+                if (!extraText.isNullOrBlank()) {
+                    val pkg = extraText.trim()
+                    val launchIntent = service.packageManager.getLaunchIntentForPackage(pkg)
+                    if (launchIntent != null) {
+                        launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        service.startActivity(launchIntent)
+                        Log.d(TAG, "Opened remote app: $pkg")
+                    } else {
+                        Log.w(TAG, "App not found or launch intent null for: $pkg")
+                    }
+                }
             }
             "TYPE" -> {
                 if (!extraText.isNullOrBlank()) {

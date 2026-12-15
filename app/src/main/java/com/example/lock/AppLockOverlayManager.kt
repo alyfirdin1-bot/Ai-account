@@ -55,7 +55,15 @@ class AppLockOverlayManager(
         onCancelHome: () -> Unit
     ) {
         if (!Settings.canDrawOverlays(context)) {
-            Log.w(TAG, "Overlay permission not granted; cannot show lock screen for $packageName")
+            Log.w(TAG, "Overlay permission not granted; requesting overlay permission for $packageName")
+            try {
+                val intent = Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:${context.packageName}")).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+            } catch (e: Exception) {
+                Log.e(TAG, "Failed to start overlay permission settings", e)
+            }
             return
         }
 

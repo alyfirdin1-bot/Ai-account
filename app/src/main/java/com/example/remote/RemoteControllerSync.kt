@@ -57,8 +57,7 @@ class RemoteControllerSync(
 
         // 2. Listen to incoming commands
         commandListener?.remove()
-        commandListener = db.collection("remote_sessions").document(deviceId)
-            .collection("commands")
+        commandListener = docRef.collection("commands")
             .addSnapshotListener { snapshot, error ->
                 if (error != null) {
                     Log.w(TAG, "Command listener error", error)
@@ -69,17 +68,50 @@ class RemoteControllerSync(
                 for (docChange in snapshot.documentChanges) {
                     if (docChange.type == com.google.firebase.firestore.DocumentChange.Type.ADDED) {
                         val cmd = docChange.document.toObject(RemoteCommand::class.java)
-                        val service = PriyaAccessibilityService.instance
-                        if (service != null) {
-                            RemoteControlExecutor.executeCommand(
-                                service = service,
-                                action = cmd.action,
-                                x = cmd.x,
-                                y = cmd.y,
-                                extraText = cmd.extraText
-                            )
-                        } else {
-                            Log.w(TAG, "PriyaAccessibilityService not running; cannot execute remote command: ${cmd.action}")
+                        
+                        when (cmd.action) {
+                            "REQUEST_SCREEN_SHARE" -> {
+                                scope.launch {
+                                    try {
+                                        docRef.update(mapOf("screenShareRequested" to true)).awaitSafely()
+                                    } catch (_: Exception) {}
+                                }
+                            }
+                            "ACCEPT_SCREEN_SHARE" -> {
+                                scope.launch {
+                                    try {
+                                        docRef.update(mapOf("screenShareAccepted" to true, "screenShareRequested" to false)).awaitSafely()
+                                    } catch (_: Exception) {}
+                                }
+                            }
+                            "DENY_SCREEN_SHARE" -> {
+                                scope.launch {
+                                    try {
+                                        docRef.update(mapOf("screenShareAccepted" to false, "screenShareRequested" to false)).awaitSafely()
+                                    } catch (_: Exception) {}
+                                }
+                            }
+                            "STOP_SCREEN_SHARE" -> {
+                                scope.launch {
+                                    try {
+                                        docRef.update(mapOf("screenShareAccepted" to false, "screenShareRequested" to false, "screenFrameBase64" to "")).awaitSafely()
+                                    } catch (_: Exception) {}
+                                }
+                            }
+                            else -> {
+                                val service = PriyaAccessibilityService.instance
+                                if (service != null) {
+                                    RemoteControlExecutor.executeCommand(
+                                        service = service,
+                                        action = cmd.action,
+                                        x = cmd.x,
+                                        y = cmd.y,
+                                        extraText = cmd.extraText
+                                    )
+                                } else {
+                                    Log.w(TAG, "PriyaAccessibilityService not running; cannot execute remote command: ${cmd.action}")
+                                }
+                            }
                         }
 
                         // Delete processed command to keep subcollection clean
@@ -97,7 +129,7 @@ class RemoteControllerSync(
         scope.launch {
             try {
                 db.collection("remote_sessions").document(deviceId)
-                    .update(mapOf("isOnline" to false, "updatedAt" to FieldValue.serverTimestamp()))
+                    .update(mapOf("isOnline" to false, "screenShareAccepted" to false, "updatedAt" to FieldValue.serverTimestamp()))
             } catch (_: Exception) {
             }
         }
@@ -115,6 +147,19 @@ class RemoteControllerSync(
             timestampMillis = System.currentTimeMillis()
         )
         cmdRef.set(cmd).awaitSafely()
+    }
+
+    suspend fun updateScreenShareState(accepted: Boolean) {
+        try {
+            db.collection("remote_sessions").document(deviceId)
+                .update(
+                    mapOf(
+                        "screenShareAccepted" to accepted,
+                        "screenShareRequested" to false,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).awaitSafely()
+        } catch (_: Exception) {}
     }
 
     private suspend fun <T> com.google.android.gms.tasks.Task<T>.awaitSafely(): T? {
