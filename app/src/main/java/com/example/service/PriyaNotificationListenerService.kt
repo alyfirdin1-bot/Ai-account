@@ -8,9 +8,11 @@ import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import com.example.data.AppStateBus
+import com.example.data.AutoReplyMediaType
 import com.example.data.AutoReplyStatus
 import com.example.data.CapturedMessage
 import com.example.data.MessageRole
+import com.example.device.GalleryMediaHelper
 import com.example.di.PriyaAppGraph
 import com.example.finance.FinanceNotificationParser
 import kotlinx.coroutines.CoroutineScope
@@ -182,37 +184,50 @@ class PriyaNotificationListenerService : NotificationListenerService() {
 
             AppStateBus.updateMessageStatus(capturedId, AutoReplyStatus.AI_DRAFTING)
             try {
-                val lowerMsg = messageText.lowercase()
-                val explicitVideoSendRequest = lowerMsg.contains("ভিডিও পাঠা") ||
-                    lowerMsg.contains("ভিডিও দে") ||
-                    lowerMsg.contains("send video") ||
-                    lowerMsg.contains("video dao") ||
-                    lowerMsg.contains("x.vibeos") ||
-                    lowerMsg.contains("মুভি পাঠা")
-                val aiReply = if (explicitVideoSendRequest) {
-                    val randomVideo = com.example.device.GalleryMediaHelper.getRandomVideoFromGallery(applicationContext)
-                    if (randomVideo != null) {
-                        "এই নাও ভিডিও: ${randomVideo.title}"
-                    } else {
-                        graph.voiceManager.generateAutoReplyDraft(
-                            appLabel = appLabel,
-                            sender = sender,
-                            incomingText = messageText,
-                            styleInstruction = settings.autoReplyInstruction,
-                            threadContext = threadLines,
-                            matchedProfile = matchedProfile
-                        )
-                    }
-                } else {
-                    graph.voiceManager.generateAutoReplyDraft(
-                        appLabel = appLabel,
-                        sender = sender,
-                        incomingText = messageText,
-                        styleInstruction = settings.autoReplyInstruction,
-                        threadContext = threadLines,
-                        matchedProfile = matchedProfile
-                    )
+                val requestedMediaType = GalleryMediaHelper.detectRequestedMediaType(messageText)
+                val shouldHandleMedia = when (requestedMediaType) {
+                    AutoReplyMediaType.VIDEO -> settings.autoSendGalleryVideoOnRequest
+                    AutoReplyMediaType.PHOTO -> settings.autoSendGalleryPhotoOnRequest
+                    null -> false
                 }
+
+                if (shouldHandleMedia && requestedMediaType != null) {
+                    val mediaPool = graph.settingsRepository.getCurrentAutoReplyMediaPool()
+                    val mediaResult = graph.deviceController.dispatchGalleryMediaAutoReply(
+                        capturedId = capturedId,
+                        packageName = sbn.packageName,
+                        sender = sender,
+                        mediaType = requestedMediaType,
+                        savedPool = mediaPool,
+                        isAutoReply = true
+                    )
+                    if (mediaResult.isSuccess) {
+                        val sentDesc = mediaResult.getOrNull().orEmpty()
+                        synchronized(dedupeLock) {
+                            if (sentDesc.isNotBlank()) {
+                                recentSentReplies["${sbn.packageName}|${sentDesc.lowercase()}"] = System.currentTimeMillis()
+                            }
+                        }
+                        AppStateBus.appendConversation(
+                            MessageRole.PRIYA,
+                            "$appLabel ($sender): \"$messageText\"\nঅটো গ্যালারি মিডিয়া: $sentDesc"
+                        )
+                        if (settings.autoSpeakIncomingMessages) {
+                            val spokenKind = if (requestedMediaType == AutoReplyMediaType.VIDEO) "ভিডিও" else "ছবি"
+                            graph.speechAnnouncer.speak("$sender-কে গ্যালারি থেকে একটি $spokenKind পাঠানো হচ্ছে।")
+                        }
+                        return@launch
+                    }
+                }
+
+                val aiReply = graph.voiceManager.generateAutoReplyDraft(
+                    appLabel = appLabel,
+                    sender = sender,
+                    incomingText = messageText,
+                    styleInstruction = settings.autoReplyInstruction,
+                    threadContext = threadLines,
+                    matchedProfile = matchedProfile
+                )
                 if (aiReply.isNotBlank()) {
                     synchronized(dedupeLock) {
                         recentSentReplies["${sbn.packageName}|${aiReply.lowercase()}"] = System.currentTimeMillis()

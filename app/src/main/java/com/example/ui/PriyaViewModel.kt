@@ -21,6 +21,8 @@ import com.example.data.AppUsageLimit
 import com.example.data.AppUsageStat
 import com.example.data.AssistantSettings
 import com.example.data.AssistantVoice
+import com.example.data.AutoReplyMediaItem
+import com.example.data.AutoReplyMediaType
 import com.example.data.AutoReplyStatus
 import com.example.data.CapturedMessage
 import com.example.data.ContactReplyProfile
@@ -36,12 +38,19 @@ import com.example.data.IntruderLogEntry
 import com.example.data.LiveVoiceState
 import com.example.data.MeetingSummaryResult
 import com.example.data.MemoryItem
+import android.appwidget.AppWidgetManager
+import com.example.data.PriyaAvatarOutfit
 import com.example.data.PriyaBehaviorMode
 import com.example.data.SmartReminder
 import com.example.data.SmartRule
 import com.example.data.VoiceGateStatus
 import com.example.data.VoiceNote
+import com.example.device.GalleryMediaHelper
+import com.example.device.PriyaWallpaperHelper
+import com.example.device.PriyaWallpaperTarget
 import com.example.di.PriyaAppGraph
+import com.example.widget.PriyaCharacterWidgetProvider
+import java.io.File
 import com.example.security.VoiceprintSample
 import com.example.service.PriyaAccessibilityService
 import com.example.service.PriyaNotificationListenerService
@@ -109,6 +118,9 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     val contactProfiles: StateFlow<List<ContactReplyProfile>> = graph.settingsRepository.contactProfilesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
+    val autoReplyMediaPool: StateFlow<List<AutoReplyMediaItem>> = graph.settingsRepository.autoReplyMediaPoolFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
     private val _squadBusyState = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val squadBusyState: StateFlow<Map<String, Boolean>> = _squadBusyState.asStateFlow()
 
@@ -119,6 +131,7 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     val wakeWordServiceRunning: StateFlow<Boolean> = AppStateBus.wakeWordServiceRunning
     val wakeWordListening: StateFlow<Boolean> = AppStateBus.wakeWordListening
     val floatingOrbVisible: StateFlow<Boolean> = AppStateBus.floatingOrbVisible
+    val floatingCharacterVisible: StateFlow<Boolean> = AppStateBus.floatingCharacterVisible
     val lastVisionResult: StateFlow<String?> = AppStateBus.lastVisionResult
     val lastDocumentScan: StateFlow<DocumentScanResult?> = AppStateBus.lastDocumentScan
     val lastMeetingSummary: StateFlow<MeetingSummaryResult?> = AppStateBus.lastMeetingSummary
@@ -916,6 +929,150 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             _statusBanner.value = graph.deviceController.sendNotificationReplyById(messageId, text.trim(), false)
                 .getOrElse { it.message }
+        }
+    }
+
+    fun setAutoSendGalleryVideo(enabled: Boolean) {
+        viewModelScope.launch { graph.settingsRepository.setAutoSendGalleryVideo(enabled) }
+    }
+
+    fun setAutoSendGalleryPhoto(enabled: Boolean) {
+        viewModelScope.launch { graph.settingsRepository.setAutoSendGalleryPhoto(enabled) }
+    }
+
+    fun addGalleryAutoReplyMedia(uris: List<Uri>, type: AutoReplyMediaType) {
+        if (uris.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val appCtx = getApplication<Application>()
+            val imported = uris.mapNotNull { uri ->
+                GalleryMediaHelper.importMediaFromUri(appCtx, uri, type)
+            }
+            if (imported.isNotEmpty()) {
+                graph.settingsRepository.addAutoReplyMediaItems(imported)
+                val kindBn = if (type == AutoReplyMediaType.VIDEO) "ভিডিও" else "ছবি"
+                _statusBanner.value = "গ্যালারি অটো-রিপ্লাই ভল্টে ${imported.size}টি $kindBn যুক্ত হয়েছে।"
+            } else {
+                _statusBanner.value = "নির্বাচিত ফাইলগুলো পড়া যায়নি।"
+            }
+        }
+    }
+
+    fun deleteAutoReplyMedia(item: AutoReplyMediaItem) {
+        viewModelScope.launch(Dispatchers.IO) {
+            graph.settingsRepository.deleteAutoReplyMediaItem(item.id)
+            _statusBanner.value = "\"${item.fileName}\" মুছে ফেলা হয়েছে।"
+        }
+    }
+
+    fun sendQuickGalleryMediaReply(message: CapturedMessage, mediaType: AutoReplyMediaType) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val pool = graph.settingsRepository.getCurrentAutoReplyMediaPool()
+            val result = graph.deviceController.dispatchGalleryMediaAutoReply(
+                capturedId = message.id,
+                packageName = message.packageName,
+                sender = message.sender,
+                mediaType = mediaType,
+                savedPool = pool,
+                isAutoReply = false
+            )
+            _statusBanner.value = result.getOrElse { it.message ?: "গ্যালারি মিডিয়া পাঠানো যায়নি।" }
+        }
+    }
+
+    fun setAvatarOutfit(outfit: PriyaAvatarOutfit) {
+        viewModelScope.launch {
+            graph.settingsRepository.setAvatarOutfit(outfit)
+            PriyaCharacterWidgetProvider.refreshAllWidgets(getApplication())
+            _statusBanner.value = "প্রিয়ার পোশাক '${outfit.labelBn}'-এ পরিবর্তন ও সেভ করা হয়েছে।"
+        }
+    }
+
+    fun importCustomOutfitPhoto(slot: Int, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            val dir = File(ctx.filesDir, "custom_outfits").apply { mkdirs() }
+            val destFile = File(dir, "outfit_slot_${slot}_${System.currentTimeMillis()}.jpg")
+            val ok = runCatching {
+                ctx.contentResolver.openInputStream(uri)?.use { input ->
+                    destFile.outputStream().use { out -> input.copyTo(out, 32 * 1024) }
+                }
+                destFile.exists() && destFile.length() > 0L
+            }.getOrDefault(false)
+
+            if (ok) {
+                graph.settingsRepository.setCustomOutfitPath(slot, destFile.absolutePath)
+                PriyaCharacterWidgetProvider.refreshAllWidgets(ctx)
+                _statusBanner.value = "কাস্টম ছবি $slot সেট করা হয়েছে ও প্রিয়ার লুকে সক্রিয় হয়েছে।"
+            } else {
+                _statusBanner.value = "ছবিটি পড়া যায়নি।"
+            }
+        }
+    }
+
+    fun setAvatarHomeAnimEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            graph.settingsRepository.setAvatarHomeAnimEnabled(enabled)
+            PriyaCharacterWidgetProvider.refreshAllWidgets(getApplication())
+            _statusBanner.value = if (enabled) "হোম স্ক্রিন ও চরিত্র এনিমেশন চালু করা হয়েছে।" else "চরিত্র এনিমেশন বন্ধ করা হয়েছে।"
+        }
+    }
+
+    fun testAvatarSpeechAndMotion() {
+        AppStateBus.triggerPreviewSpeech(4_000L)
+        graph.speechAnnouncer.speak(
+            "হ্যালো! আমি প্রিয়া, দেখো কথা বলার সময় আমার চোখ, মুখ আর হাত সব সুন্দরভাবে নড়ছে!",
+            flushCurrent = true
+        )
+    }
+
+    fun setFloatingCharacterEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            if (enabled && !Settings.canDrawOverlays(getApplication())) {
+                _statusBanner.value = "ফোনের উপরে ফ্লোটিং প্রিয়া রাখতে 'Display over other apps' অনুমতি অন করুন।"
+                return@launch
+            }
+            graph.settingsRepository.setFloatingCharacterEnabled(enabled)
+            if (enabled) {
+                graph.floatingOrbManager.showFloatingCharacter()
+                _statusBanner.value = "ফ্লোটিং এনিমেটেড প্রিয়া ফোনের স্ক্রিনের উপরে চালু হয়েছে—যেকোনো জায়গায় ছুঁয়ে সরাতে পারবেন।"
+            } else {
+                graph.floatingOrbManager.hideFloatingCharacter()
+                _statusBanner.value = "ফ্লোটিং প্রিয়া চরিত্র লুকানো হয়েছে।"
+            }
+        }
+    }
+
+    fun syncFloatingCharacterIfEnabled() {
+        val s = settings.value
+        if (s.floatingCharacterEnabled && Settings.canDrawOverlays(getApplication())) {
+            graph.floatingOrbManager.showFloatingCharacter()
+        }
+    }
+
+    fun requestPinPriyaHomeWidget() {
+        val ctx = getApplication<Application>()
+        PriyaCharacterWidgetProvider.refreshAllWidgets(ctx)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val appWidgetManager = AppWidgetManager.getInstance(ctx)
+            if (appWidgetManager.isRequestPinAppWidgetSupported) {
+                val provider = ComponentName(ctx, PriyaCharacterWidgetProvider::class.java)
+                val requested = appWidgetManager.requestPinAppWidget(provider, null, null)
+                if (requested) {
+                    _statusBanner.value = "হোম স্ক্রিনে প্রিয়া উইজেট যোগ করার পপ-আপ খোলা হয়েছে।"
+                    return
+                }
+            }
+        }
+        _statusBanner.value = "আপনার ফোনের হোম স্ক্রিনে চেপে ধরে Widgets > 'Priya AI' থেকে হোম স্ক্রিনে যোগ করুন।"
+    }
+
+    fun setWallpaperFromSelectedAvatar(target: PriyaWallpaperTarget) {
+        viewModelScope.launch {
+            val current = settings.value
+            val result = PriyaWallpaperHelper.setPriyaAsWallpaper(getApplication(), current, target)
+            _statusBanner.value = result.getOrElse {
+                "ওয়ালপেপার সেট করা যায়নি: ${it.localizedMessage ?: "পুনরায় চেষ্টা করুন"}"
+            }
         }
     }
 

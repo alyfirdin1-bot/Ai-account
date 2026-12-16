@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -7,7 +8,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -44,18 +44,19 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.LiveVoiceState
+import com.example.data.PriyaAvatarOutfit
 import com.example.data.PriyaBehaviorMode
+import java.io.File
 import com.example.ui.theme.MidnightCard
 import com.example.ui.theme.MidnightVoid
 import com.example.ui.theme.PriyaAmber
@@ -73,6 +74,10 @@ import kotlin.math.sin
 fun PriyaFullBodyCharacterStage(
     liveState: LiveVoiceState,
     behaviorMode: PriyaBehaviorMode = PriyaBehaviorMode.WIFE,
+    avatarOutfit: PriyaAvatarOutfit = PriyaAvatarOutfit.CLASSIC,
+    customOutfit1Path: String = "",
+    customOutfit2Path: String = "",
+    enableIdleAnimation: Boolean = true,
     speechLevel: Float = 0f,
     isTtsSpeaking: Boolean = false,
     onClick: () -> Unit,
@@ -87,23 +92,44 @@ fun PriyaFullBodyCharacterStage(
     val leftBlinkAnim = remember { Animatable(0f) }  // 0 = open, 1 = closed
     val rightBlinkAnim = remember { Animatable(0f) } // 0 = open, 1 = closed
     var speechPhase by remember { mutableFloatStateOf(0f) }
+    var gesturePhase by remember { mutableFloatStateOf(0f) }
 
     // Continuous gentle breathing wave
     LaunchedEffect(Unit) {
         breathAnim.animateTo(
             targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(2200, easing = FastOutSlowInEasing),
+                animation = tween(2100, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             )
         )
     }
 
-    // Natural eye blinking + occasional affectionate wink in playful/friendly modes
-    LaunchedEffect(behaviorMode) {
+    // Continuous 60fps living motion phase for arm sways, waving, and head tilts
+    LaunchedEffect(Unit) {
+        var lastNs = 0L
+        while (isActive) {
+            withFrameNanos { frameNs ->
+                if (lastNs != 0L) {
+                    val dt = (frameNs - lastNs) / 1_000_000_000f
+                    val speed = when {
+                        isSpeaking -> 4.8f
+                        isListening -> 2.6f
+                        isThinking -> 1.2f
+                        else -> 1.8f
+                    }
+                    gesturePhase += dt * speed
+                }
+                lastNs = frameNs
+            }
+        }
+    }
+
+    // Natural eye blinking + occasional affectionate wink across all characters
+    LaunchedEffect(behaviorMode, isSpeaking, isListening) {
         var cycle = 0
         while (isActive) {
-            delay(2900)
+            delay(if (isSpeaking) 1900L else if (isListening) 2200L else 2600L)
             cycle++
             val doWink = (cycle % 4 == 0) &&
                 (behaviorMode == PriyaBehaviorMode.PLAYFUL ||
@@ -114,17 +140,16 @@ fun PriyaFullBodyCharacterStage(
                 delay(180)
                 rightBlinkAnim.animateTo(0f, animationSpec = tween(120))
             } else {
-                leftBlinkAnim.animateTo(1f, animationSpec = tween(80))
+                leftBlinkAnim.animateTo(1f, animationSpec = tween(85))
                 rightBlinkAnim.snapTo(leftBlinkAnim.value)
-                delay(35)
-                leftBlinkAnim.animateTo(0f, animationSpec = tween(105))
+                delay(45)
+                leftBlinkAnim.animateTo(0f, animationSpec = tween(110))
                 rightBlinkAnim.snapTo(leftBlinkAnim.value)
-                // Occasional natural double-blink
                 if (cycle % 3 == 0) {
                     delay(140)
                     leftBlinkAnim.animateTo(1f, animationSpec = tween(75))
                     rightBlinkAnim.snapTo(1f)
-                    leftBlinkAnim.animateTo(0f, animationSpec = tween(95))
+                    leftBlinkAnim.animateTo(0f, animationSpec = tween(100))
                     rightBlinkAnim.snapTo(0f)
                 }
             }
@@ -132,17 +157,17 @@ fun PriyaFullBodyCharacterStage(
     }
 
     // Smooth syllable-rate speech phase while speaking
-    LaunchedEffect(isSpeaking) {
-        if (!isSpeaking) {
-            speechPhase = 0f
-            return@LaunchedEffect
-        }
+    LaunchedEffect(Unit) {
         var lastNs = 0L
         while (isActive) {
             withFrameNanos { frameNs ->
                 if (lastNs != 0L) {
                     val dt = (frameNs - lastNs) / 1_000_000_000f
-                    speechPhase += dt * 15f
+                    if (isSpeaking) {
+                        speechPhase += dt * 17f
+                    } else {
+                        speechPhase = 0f
+                    }
                 }
                 lastNs = frameNs
             }
@@ -150,20 +175,19 @@ fun PriyaFullBodyCharacterStage(
     }
 
     val targetMouthOpen = when {
-        speechLevel > 0.05f -> {
-            val cadence = 0.72f + 0.28f * abs(sin(speechPhase))
-            (speechLevel * 1.25f * cadence).coerceIn(0.18f, 1f)
-        }
         isSpeaking -> {
-            val wave = abs(sin(speechPhase)) * (0.65f + 0.35f * cos(speechPhase * 1.65f))
-            (0.22f + 0.72f * wave).coerceIn(0.15f, 0.96f)
+            val syllableWave = abs(sin(speechPhase * 0.95f))
+            val vowelShape = 0.5f + 0.5f * cos(speechPhase * 1.8f)
+            val baseMouth = 0.28f + 0.64f * syllableWave * (0.65f + 0.35f * vowelShape)
+            val rmsBoost = (speechLevel * 0.35f).coerceIn(0f, 0.25f)
+            (baseMouth + rmsBoost).coerceIn(0.22f, 1.0f)
         }
         else -> 0f
     }
 
     val smoothMouthOpen by animateFloatAsState(
         targetValue = targetMouthOpen,
-        animationSpec = tween(durationMillis = 55),
+        animationSpec = tween(durationMillis = 45),
         label = "mouth_open"
     )
 
@@ -220,44 +244,67 @@ fun PriyaFullBodyCharacterStage(
             )
         }
 
-        // Exact 896:1200 aspect-ratio locked container matching the colored anime image pixel-for-pixel
+        // Decode active character bitmap (custom photo or bundled artwork) cleanly once per outfit change
+        val context = LocalContext.current
+        val customPath = when (avatarOutfit) {
+            PriyaAvatarOutfit.CUSTOM_1 -> customOutfit1Path
+            PriyaAvatarOutfit.CUSTOM_2 -> customOutfit2Path
+            else -> ""
+        }
+        val activeBitmap = remember(customPath, avatarOutfit) {
+            if (customPath.isNotBlank() && File(customPath).exists()) {
+                runCatching {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(customPath, bounds)
+                    val maxDim = maxOf(bounds.outWidth, bounds.outHeight).coerceAtLeast(1)
+                    var sample = 1
+                    while (maxDim / sample > 1200) sample *= 2
+                    BitmapFactory.decodeFile(customPath, BitmapFactory.Options().apply { inSampleSize = sample })
+                }.getOrNull()
+            } else {
+                val resId = when (avatarOutfit) {
+                    PriyaAvatarOutfit.KITCHEN_APRON -> R.drawable.img_priya_outfit_apron_1797431332580
+                    PriyaAvatarOutfit.COZY_CARDIGAN -> R.drawable.img_priya_outfit_cardigan_1797431334671
+                    PriyaAvatarOutfit.SKETCH_APRON -> R.drawable.img_priya_colored_sketch_apron_1797433299457
+                    PriyaAvatarOutfit.SKETCH_CARDIGAN -> R.drawable.img_priya_colored_sketch_cardigan_1797433299783
+                    else -> R.drawable.img_priya_colored_vcut_1797409875346
+                }
+                BitmapFactory.decodeResource(context.resources, resId)
+            }
+        }
+        val vertsBuffer = remember { FloatArray(PriyaCharacterLiveRenderer.MESH_VERT_FLOATS) }
+
         Box(
             modifier = Modifier
                 .fillMaxHeight()
                 .aspectRatio(896f / 1200f, matchHeightConstraintsFirst = true)
                 .padding(top = 2.dp)
-                .graphicsLayer {
-                    val s = 1f + (breathAnim.value * 0.014f) + (smoothMouthOpen * 0.012f)
-                    scaleX = s
-                    scaleY = s
-                    translationY = (-breathAnim.value * 2.5f - smoothMouthOpen * 1.3f).dp.toPx()
-                    rotationZ = when {
-                        isSpeaking -> sin(speechPhase * 0.28f) * 0.85f
-                        isListening -> -0.65f + (breathAnim.value * 0.35f)
-                        isThinking -> 0.85f
-                        else -> 0f
+                .clip(RoundedCornerShape(14.dp))
+        ) {
+            if (activeBitmap != null) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    drawIntoCanvas { canvas ->
+                        PriyaCharacterLiveRenderer.drawAnimatedCharacter(
+                            canvas = canvas.nativeCanvas,
+                            bitmap = activeBitmap,
+                            canvasW = size.width,
+                            canvasH = size.height,
+                            outfit = avatarOutfit,
+                            behaviorMode = behaviorMode,
+                            enableAnimation = enableIdleAnimation,
+                            breathPhase = breathAnim.value,
+                            leftBlink = leftBlinkAnim.value,
+                            rightBlink = rightBlinkAnim.value,
+                            mouthOpen = smoothMouthOpen,
+                            speechPhase = speechPhase,
+                            gesturePhase = gesturePhase,
+                            isSpeaking = isSpeaking,
+                            isListening = isListening,
+                            isThinking = isThinking,
+                            vertsBuffer = vertsBuffer
+                        )
                     }
                 }
-        ) {
-            Image(
-                painter = painterResource(id = R.drawable.img_priya_colored_vcut_1797409875346),
-                contentDescription = "প্রিয়া AI পূর্ণাঙ্গ চরিত্র (ট্যাপ করে বড় করে দেখুন)",
-                contentScale = ContentScale.FillBounds,
-                modifier = Modifier.fillMaxSize()
-            )
-
-            // Pixel-accurate Facial Animation Rig (Eyes, Blush, Lip-sync Mouth)
-            Canvas(modifier = Modifier.fillMaxSize()) {
-                drawPriyaFacialExpressions(
-                    leftBlink = leftBlinkAnim.value,
-                    rightBlink = rightBlinkAnim.value,
-                    mouthOpen = smoothMouthOpen,
-                    speechPhase = speechPhase,
-                    isSpeaking = isSpeaking,
-                    isListening = isListening,
-                    isThinking = isThinking,
-                    behaviorMode = behaviorMode
-                )
             }
         }
 
@@ -278,197 +325,6 @@ fun PriyaFullBodyCharacterStage(
                 )
             }
         }
-    }
-}
-
-private fun DrawScope.drawPriyaFacialExpressions(
-    leftBlink: Float,
-    rightBlink: Float,
-    mouthOpen: Float,
-    speechPhase: Float,
-    isSpeaking: Boolean,
-    isListening: Boolean,
-    isThinking: Boolean,
-    behaviorMode: PriyaBehaviorMode
-) {
-    val w = size.width
-    val h = size.height
-
-    // 1. Mood-responsive cheek blush calibrated to 896x1200 face
-    val blushAlpha = when (behaviorMode) {
-        PriyaBehaviorMode.WIFE, PriyaBehaviorMode.GIRLFRIEND -> if (isSpeaking) 0.34f else 0.24f
-        PriyaBehaviorMode.PLAYFUL, PriyaBehaviorMode.BEST_FRIEND -> if (isSpeaking) 0.26f else 0.16f
-        else -> if (isSpeaking) 0.16f else 0.08f
-    }
-    if (blushAlpha > 0f) {
-        val leftCheek = Offset(0.460f * w, 0.336f * h)
-        val rightCheek = Offset(0.588f * w, 0.329f * h)
-        val blushR = 0.032f * w
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0xFFFF6E91).copy(alpha = blushAlpha), Color.Transparent),
-                center = leftCheek,
-                radius = blushR
-            ),
-            radius = blushR,
-            center = leftCheek
-        )
-        drawCircle(
-            brush = Brush.radialGradient(
-                colors = listOf(Color(0xFFFF6E91).copy(alpha = blushAlpha), Color.Transparent),
-                center = rightCheek,
-                radius = blushR
-            ),
-            radius = blushR,
-            center = rightCheek
-        )
-    }
-
-    // 2. Natural Eyelid Blinking & Eye Sparkle Catchlights calibrated to 896x1200
-    drawAnimatedEyeLid(
-        center = Offset(0.4866f * w, 0.3138f * h),
-        eyeW = 0.044f * w,
-        eyeH = 0.014f * h,
-        blinkProgress = leftBlink,
-        eyelidColor = Color(0xFFEAC0B4),
-        showSparkle = isListening || isSpeaking
-    )
-    drawAnimatedEyeLid(
-        center = Offset(0.5681f * w, 0.3058f * h),
-        eyeW = 0.044f * w,
-        eyeH = 0.014f * h,
-        blinkProgress = rightBlink,
-        eyelidColor = Color(0xFFEAC0B4),
-        showSparkle = isListening || isSpeaking
-    )
-
-    // 3. Dynamic Lip-Sync Mouth & Expression calibrated to 896x1200
-    val mouthCenter = Offset(0.5290f * w, 0.3525f * h)
-    val baseMouthW = 0.043f * w
-
-    if (mouthOpen > 0.05f) {
-        // Blend out static closed lip line smoothly with surrounding fair skin tone (#F3C1AE)
-        val patchR = baseMouthW * 0.68f
-        drawOval(
-            brush = Brush.radialGradient(
-                colors = listOf(
-                    Color(0xFFF3C1AE),
-                    Color(0xFFF3C1AE).copy(alpha = 0.92f),
-                    Color.Transparent
-                ),
-                center = mouthCenter,
-                radius = patchR
-            ),
-            topLeft = Offset(mouthCenter.x - patchR, mouthCenter.y - patchR * 0.62f),
-            size = Size(patchR * 2f, patchR * 1.24f)
-        )
-
-        val vowelWidthFactor = 0.86f + 0.24f * (0.5f + 0.5f * cos(speechPhase * 1.3f))
-        val mw = baseMouthW * 0.80f * vowelWidthFactor
-        val mh = (0.0055f + mouthOpen * 0.0155f) * h
-        val topY = mouthCenter.y - mh * 0.42f
-
-        // Warm rosy coral lip contour
-        drawOval(
-            color = Color(0xFFD46B65),
-            topLeft = Offset(mouthCenter.x - mw * 0.56f, topY - mh * 0.14f),
-            size = Size(mw * 1.12f, mh * 1.28f)
-        )
-
-        // Warm dark mouth interior
-        drawOval(
-            color = Color(0xFF561422),
-            topLeft = Offset(mouthCenter.x - mw * 0.46f, topY),
-            size = Size(mw * 0.92f, mh)
-        )
-
-        // Upper pearl teeth visible when speaking
-        if (mouthOpen > 0.24f) {
-            drawOval(
-                color = Color(0xFFFFF8F5),
-                topLeft = Offset(mouthCenter.x - mw * 0.32f, topY + mh * 0.08f),
-                size = Size(mw * 0.64f, mh * 0.28f)
-            )
-        }
-
-        // Soft rosy tongue curve inside lower mouth
-        if (mouthOpen > 0.40f) {
-            drawOval(
-                color = Color(0xFFE56B7C),
-                topLeft = Offset(mouthCenter.x - mw * 0.26f, topY + mh * 0.56f),
-                size = Size(mw * 0.52f, mh * 0.36f)
-            )
-        }
-    } else if (isThinking) {
-        val smileShift = 0.0018f * h
-        val thinkingPath = Path().apply {
-            moveTo(mouthCenter.x - baseMouthW * 0.32f, mouthCenter.y + smileShift)
-            quadraticBezierTo(
-                mouthCenter.x,
-                mouthCenter.y,
-                mouthCenter.x + baseMouthW * 0.32f,
-                mouthCenter.y - smileShift * 0.5f
-            )
-        }
-        drawPath(
-            path = thinkingPath,
-            color = Color(0xFF8C4642).copy(alpha = 0.45f),
-            style = Stroke(width = (w * 0.003f).coerceAtLeast(1.2f), cap = StrokeCap.Round)
-        )
-    } else if (isListening || behaviorMode == PriyaBehaviorMode.PLAYFUL || behaviorMode == PriyaBehaviorMode.BEST_FRIEND) {
-        val smileW = baseMouthW * 0.46f
-        val happyPath = Path().apply {
-            moveTo(mouthCenter.x - smileW, mouthCenter.y - 0.001f * h)
-            quadraticBezierTo(
-                mouthCenter.x,
-                mouthCenter.y + 0.0035f * h,
-                mouthCenter.x + smileW,
-                mouthCenter.y - 0.0015f * h
-            )
-        }
-        drawPath(
-            path = happyPath,
-            color = Color(0xFF7D3430).copy(alpha = 0.45f),
-            style = Stroke(width = (w * 0.003f).coerceAtLeast(1.1f), cap = StrokeCap.Round)
-        )
-    }
-}
-
-private fun DrawScope.drawAnimatedEyeLid(
-    center: Offset,
-    eyeW: Float,
-    eyeH: Float,
-    blinkProgress: Float,
-    eyelidColor: Color,
-    showSparkle: Boolean
-) {
-    if (blinkProgress > 0.05f) {
-        val topY = center.y - eyeH * 0.62f
-        val coverH = eyeH * 1.32f * blinkProgress
-        // Soft skin eyelid descending from top
-        drawOval(
-            color = eyelidColor,
-            topLeft = Offset(center.x - eyeW * 0.58f, topY),
-            size = Size(eyeW * 1.16f, coverH)
-        )
-        // Curved expressive dark eyelash edge
-        val lashY = topY + coverH * 0.82f
-        val lashPath = Path().apply {
-            moveTo(center.x - eyeW * 0.52f, lashY - eyeH * 0.14f)
-            quadraticBezierTo(center.x, lashY + eyeH * 0.22f, center.x + eyeW * 0.52f, lashY - eyeH * 0.12f)
-        }
-        drawPath(
-            path = lashPath,
-            color = Color(0xFF2B1917),
-            style = Stroke(width = (eyeH * 0.24f).coerceAtLeast(1.8f), cap = StrokeCap.Round)
-        )
-    } else if (showSparkle) {
-        // Subtle bright anime eye catchlight when listening or speaking
-        drawCircle(
-            color = Color.White.copy(alpha = 0.72f),
-            radius = (eyeW * 0.09f).coerceAtLeast(1.2f),
-            center = Offset(center.x - eyeW * 0.14f, center.y - eyeH * 0.18f)
-        )
     }
 }
 

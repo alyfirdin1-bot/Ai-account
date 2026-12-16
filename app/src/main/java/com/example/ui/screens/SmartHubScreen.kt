@@ -31,6 +31,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -50,18 +51,22 @@ import com.example.data.ImageGenUiState
 import com.example.data.InterpreterLanguage
 import com.example.data.InterpreterTurn
 import com.example.data.IntruderLogEntry
+import com.example.data.LiveVoiceState
 import com.example.data.MeetingSummaryResult
 import com.example.data.MemoryItem
 import com.example.data.AiSquadAgent
 import com.example.data.AiSquadTaskItem
+import com.example.data.PriyaAvatarOutfit
 import com.example.data.SmartReminder
 import com.example.data.SmartRule
 import com.example.data.VoiceNote
+import com.example.device.PriyaWallpaperTarget
 import com.example.ui.SystemPermissionsStatus
 import com.example.ui.VoiceEnrollmentUiState
 import com.example.ui.screens.hub.smartHubAiSquadSection
 import com.example.ui.screens.hub.smartHubAiVisionSection
 import com.example.ui.screens.hub.smartHubAutomationSection
+import com.example.ui.screens.hub.smartHubAvatarStudioSection
 import com.example.ui.screens.hub.smartHubFinanceSection
 import com.example.ui.screens.hub.smartHubRemoteControlSection
 import com.example.ui.screens.hub.smartHubSecuritySection
@@ -74,7 +79,8 @@ import com.example.ui.theme.PriyaTeal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
-private enum class HubSection(val labelBn: String, val tag: String) {
+enum class HubSection(val labelBn: String, val tag: String) {
+    AVATAR_STUDIO("পোশাক ও হোম স্টুডিও", "hub_sec_avatar"),
     AI_SQUAD("৪টি এআই স্কোয়াড", "hub_sec_squad"),
     AI_VISION("এআই ও ভিশন", "hub_sec_ai"),
     SECURITY("নিরাপত্তা ও SOS", "hub_sec_security"),
@@ -180,9 +186,29 @@ fun SmartHubScreen(
     onStartLocalScreenShare: () -> Unit = {},
     onStopLocalScreenShare: () -> Unit = {},
     onSendRemoteCommand: (String, String, Float, Float, String) -> Unit = { _, _, _, _, _ -> },
+    requestedSection: HubSection? = null,
+    onClearRequestedSection: () -> Unit = {},
+    liveState: LiveVoiceState = LiveVoiceState.Idle,
+    speechLevel: Float = 0f,
+    isTtsSpeaking: Boolean = false,
+    floatingCharacterVisible: Boolean = false,
+    onSelectAvatarOutfit: (PriyaAvatarOutfit) -> Unit = {},
+    onImportCustomOutfit: (Int, Uri) -> Unit = { _, _ -> },
+    onToggleHomeAnimation: (Boolean) -> Unit = {},
+    onToggleFloatingCharacter: (Boolean) -> Unit = {},
+    onPinHomeWidget: () -> Unit = {},
+    onSetWallpaper: (PriyaWallpaperTarget) -> Unit = {},
+    onTestCharacterMotion: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var activeSection by remember { mutableStateOf(HubSection.AI_SQUAD) }
+    var activeSection by remember { mutableStateOf(requestedSection ?: HubSection.AVATAR_STUDIO) }
+
+    LaunchedEffect(requestedSection) {
+        if (requestedSection != null) {
+            activeSection = requestedSection
+            onClearRequestedSection()
+        }
+    }
 
     LazyColumn(
         modifier = modifier
@@ -197,7 +223,7 @@ fun SmartHubScreen(
                 Text("স্মার্ট হাব ও অ্যাডভান্সড সিস্টেম", style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    "৪টি এআই স্কোয়াড ও টাস্ক বক্স, ভিশন, AI ইমেজ, দোভাষী, SOS, ফিন্যান্স এবং অটো-রুটিন।",
+                    "পোশাক ও হোম স্টুডিও, ৪টি এআই স্কোয়াড, ভিশন, AI ইমেজ, দোভাষী, SOS এবং অটো-রুটিন।",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
@@ -263,6 +289,23 @@ fun SmartHubScreen(
         }
 
         when (activeSection) {
+            HubSection.AVATAR_STUDIO -> smartHubAvatarStudioSection(
+                settings = settings,
+                permissions = permissions,
+                liveState = liveState,
+                speechLevel = speechLevel,
+                isTtsSpeaking = isTtsSpeaking,
+                floatingCharacterVisible = floatingCharacterVisible,
+                onSelectOutfit = onSelectAvatarOutfit,
+                onImportCustomOutfit = onImportCustomOutfit,
+                onToggleHomeAnimation = onToggleHomeAnimation,
+                onToggleFloatingCharacter = onToggleFloatingCharacter,
+                onOpenOverlaySettings = onOpenOverlaySettings,
+                onPinHomeWidget = onPinHomeWidget,
+                onSetWallpaper = onSetWallpaper,
+                onTestCharacterMotion = onTestCharacterMotion
+            )
+
             HubSection.AI_SQUAD -> smartHubAiSquadSection(
                 squadTasks = squadTasks,
                 squadBusyState = squadBusyState,

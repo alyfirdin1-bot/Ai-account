@@ -1,6 +1,11 @@
 package com.example.data
 
 import android.app.Notification
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -8,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
@@ -54,6 +60,9 @@ object AppStateBus {
 
     private val _floatingOrbVisible = MutableStateFlow(false)
     val floatingOrbVisible: StateFlow<Boolean> = _floatingOrbVisible.asStateFlow()
+
+    private val _floatingCharacterVisible = MutableStateFlow(false)
+    val floatingCharacterVisible: StateFlow<Boolean> = _floatingCharacterVisible.asStateFlow()
 
     private val _lastVisionResult = MutableStateFlow<String?>(null)
     val lastVisionResult: StateFlow<String?> = _lastVisionResult.asStateFlow()
@@ -104,8 +113,30 @@ object AppStateBus {
         _priyaSpeechLevel.value = level.coerceIn(0f, 1f)
     }
 
+    private val previewScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var previewSpeechJob: Job? = null
+    @Volatile
+    private var rawTtsSpeaking: Boolean = false
+    @Volatile
+    private var previewSpeaking: Boolean = false
+
     fun setTtsSpeaking(speaking: Boolean) {
-        _isTtsSpeaking.value = speaking
+        rawTtsSpeaking = speaking
+        _isTtsSpeaking.value = rawTtsSpeaking || previewSpeaking
+    }
+
+    fun triggerPreviewSpeech(durationMs: Long = 3_800L) {
+        previewSpeechJob?.cancel()
+        previewSpeechJob = previewScope.launch {
+            previewSpeaking = true
+            _isTtsSpeaking.value = true
+            try {
+                delay(durationMs.coerceIn(800L, 8_000L))
+            } finally {
+                previewSpeaking = false
+                _isTtsSpeaking.value = rawTtsSpeaking
+            }
+        }
     }
 
     fun setWakeWordServiceRunning(running: Boolean) {
@@ -326,6 +357,10 @@ object AppStateBus {
 
     fun setFloatingOrbVisible(visible: Boolean) {
         _floatingOrbVisible.value = visible
+    }
+
+    fun setFloatingCharacterVisible(visible: Boolean) {
+        _floatingCharacterVisible.value = visible
     }
 
     fun setLastVisionResult(result: String?) {

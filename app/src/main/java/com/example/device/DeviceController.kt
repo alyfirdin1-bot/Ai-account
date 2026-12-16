@@ -24,6 +24,8 @@ import android.view.KeyEvent
 import androidx.core.content.ContextCompat
 import com.example.data.AppStateBus
 import com.example.data.AssistantSettingsRepository
+import com.example.data.AutoReplyMediaItem
+import com.example.data.AutoReplyMediaType
 import com.example.data.AutoReplyStatus
 import com.example.data.CapturedMessage
 import com.example.data.InstalledAppInfo
@@ -301,6 +303,105 @@ class DeviceController(private val context: Context) {
         } catch (e: Exception) {
             Log.e(TAG, "Failed to send RemoteInput reply", e)
             AppStateBus.updateMessageStatus(messageId, AutoReplyStatus.FAILED)
+            Result.failure(e)
+        }
+    }
+
+    fun dispatchGalleryMediaAutoReply(
+        capturedId: String?,
+        packageName: String,
+        sender: String,
+        mediaType: AutoReplyMediaType,
+        savedPool: List<AutoReplyMediaItem>,
+        isAutoReply: Boolean
+    ): Result<String> {
+        val resolved = GalleryMediaHelper.resolveRandomMediaForAutoReply(context, mediaType, savedPool)
+            ?: return Result.failure(
+                IllegalStateException(
+                    if (mediaType == AutoReplyMediaType.VIDEO) {
+                        "গ্যালারির ভল্টে কোনো ভিডিও যোগ করা নেই। 'মেসেজ' ট্যাব থেকে ভিডিও যোগ করুন।"
+                    } else {
+                        "গ্যালারির ভল্টে কোনো ছবি যোগ করা নেই। 'মেসেজ' ট্যাব থেকে ছবি যোগ করুন।"
+                    }
+                )
+            )
+
+        val targetPkg = when {
+            context.packageManager.getLaunchIntentForPackage(packageName) != null -> packageName
+            else -> firstInstalledPackage(
+                listOf("com.whatsapp", "com.whatsapp.w4b", "com.facebook.orca", "com.facebook.mlite")
+            )
+        } ?: return Result.failure(IllegalStateException("মেসেঞ্জার বা WhatsApp অ্যাপ খুঁজে পাওয়া যায়নি।"))
+
+        val replyNote = if (mediaType == AutoReplyMediaType.VIDEO) {
+            "এই নাও গ্যালারি থেকে একটি ভিডিও পাঠাচ্ছি 🎬 (${resolved.title})"
+        } else {
+            "এই নাও গ্যালারি থেকে একটি ছবি পাঠাচ্ছি 📸 (${resolved.title})"
+        }
+
+        // Send short text confirmation over RemoteInput if available so the sender gets immediate feedback
+        if (capturedId != null) {
+            runCatching {
+                sendNotificationReplyById(
+                    messageId = capturedId,
+                    replyBody = replyNote,
+                    isAutoReply = isAutoReply
+                )
+            }
+        }
+
+        val isWhatsApp = targetPkg == "com.whatsapp" || targetPkg == "com.whatsapp.w4b"
+        var hasDirectJid = false
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = resolved.mimeType
+            putExtra(Intent.EXTRA_STREAM, resolved.uri)
+            putExtra(Intent.EXTRA_TEXT, replyNote)
+            setPackage(targetPkg)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+
+        if (isWhatsApp && sender.isNotBlank()) {
+            val rawNumber = if (sender.any { it.isDigit() } && sender.count { it.isDigit() } >= 6) {
+                sender
+            } else {
+                lookupPhoneNumberByName(sender)
+            }
+            val waPhone = normalizePhoneForWhatsApp(rawNumber)
+            if (!waPhone.isNullOrEmpty()) {
+                shareIntent.putExtra("jid", "$waPhone@s.whatsapp.net")
+                hasDirectJid = true
+            }
+        }
+
+        runCatching {
+            context.grantUriPermission(targetPkg, resolved.uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+
+        return try {
+            if (shareIntent.resolveActivity(context.packageManager) != null) {
+                context.startActivity(shareIntent)
+                PriyaAccessibilityService.instance?.scheduleAutoSendMediaShare(
+                    targetPackage = targetPkg,
+                    recipient = sender,
+                    hasDirectJid = hasDirectJid
+                )
+            } else {
+                val chooser = Intent.createChooser(shareIntent, "গ্যালারি মিডিয়া পাঠান").apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(chooser)
+            }
+
+            if (capturedId != null) {
+                AppStateBus.updateMessageStatus(
+                    messageId = capturedId,
+                    status = if (isAutoReply) AutoReplyStatus.AUTO_REPLIED else AutoReplyStatus.MANUAL_REPLIED,
+                    replyText = replyNote
+                )
+            }
+            Result.success(replyNote)
+        } catch (e: Exception) {
+            Log.e(TAG, "Failed to dispatch gallery media auto-reply", e)
             Result.failure(e)
         }
     }

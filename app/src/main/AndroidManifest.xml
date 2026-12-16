@@ -34,6 +34,7 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
 
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
@@ -127,6 +128,20 @@
         <receiver
             android:name=".service.ReminderBroadcastReceiver"
             android:exported="false" />
+
+        <receiver
+            android:name=".widget.PriyaCharacterWidgetProvider"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.ACTION_PRIYA_WIDGET_UPDATE" />
+                <action android:name="com.example.ACTION_WIDGET_TAP_POPUP" />
+                <action android:name="com.example.ACTION_PRIYA_FLOATING_CHARACTER_SYNC" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/priya_character_widget_info" />
+        </receiver>
 
         <provider
             android:name="androidx.core.content.FileProvider"

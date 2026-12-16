@@ -78,9 +78,11 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ai.configureAppCheck
+import com.example.data.AppStateBus
 import com.example.service.PriyaVoiceForegroundService
 import com.example.ui.PriyaViewModel
 import com.example.ui.screens.AppLockScreen
+import com.example.ui.screens.HubSection
 import com.example.ui.screens.MessagesScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SmartHubScreen
@@ -91,6 +93,7 @@ import com.example.ui.theme.PriyaAssistantTheme
 import com.example.ui.theme.PriyaTeal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
+import com.example.widget.PriyaCharacterWidgetProvider
 
 private enum class PriyaTab(
     val route: String,
@@ -107,24 +110,40 @@ private enum class PriyaTab(
 }
 
 class MainActivity : ComponentActivity() {
+    private var openAvatarStudioSignal by mutableStateOf(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         // Mandatory Step 1: Configure Firebase App Check with launch intent before UI/ViewModels
         configureAppCheck(this, intent)
+        if (intent?.getBooleanExtra(PriyaCharacterWidgetProvider.EXTRA_OPEN_AVATAR_STUDIO, false) == true) {
+            openAvatarStudioSignal++
+        }
 
         enableEdgeToEdge()
         setContent {
             PriyaAssistantTheme {
-                PriyaAssistantApp()
+                PriyaAssistantApp(openAvatarStudioSignal = openAvatarStudioSignal)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(PriyaCharacterWidgetProvider.EXTRA_OPEN_AVATAR_STUDIO, false)) {
+            openAvatarStudioSignal++
         }
     }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
+fun PriyaAssistantApp(
+    openAvatarStudioSignal: Int = 0,
+    viewModel: PriyaViewModel = viewModel()
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -140,9 +159,13 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val capturedMessages by viewModel.capturedMessages.collectAsStateWithLifecycle()
     val contactProfiles by viewModel.contactProfiles.collectAsStateWithLifecycle()
+    val autoReplyMediaPool by viewModel.autoReplyMediaPool.collectAsStateWithLifecycle()
     val wakeWordServiceRunning by viewModel.wakeWordServiceRunning.collectAsStateWithLifecycle()
     val wakeWordListening by viewModel.wakeWordListening.collectAsStateWithLifecycle()
     val floatingOrbVisible by viewModel.floatingOrbVisible.collectAsStateWithLifecycle()
+    val floatingCharacterVisible by viewModel.floatingCharacterVisible.collectAsStateWithLifecycle()
+    val speechLevel by AppStateBus.priyaSpeechLevel.collectAsStateWithLifecycle()
+    val isTtsSpeaking by AppStateBus.isTtsSpeaking.collectAsStateWithLifecycle()
     val isVisionBusy by viewModel.isVisionBusy.collectAsStateWithLifecycle()
     val lastVisionResult by viewModel.lastVisionResult.collectAsStateWithLifecycle()
     val isDocBusy by viewModel.isDocBusy.collectAsStateWithLifecycle()
@@ -171,7 +194,19 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
     val isScreenSharingLocally by viewModel.isScreenSharingLocally.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(PriyaTab.VOICE) }
+    var requestedHubSection by remember { mutableStateOf<HubSection?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    LaunchedEffect(openAvatarStudioSignal) {
+        if (openAvatarStudioSignal > 0) {
+            requestedHubSection = HubSection.AVATAR_STUDIO
+            currentTab = PriyaTab.HUB
+        }
+    }
+
+    LaunchedEffect(settings.floatingCharacterEnabled) {
+        viewModel.syncFloatingCharacterIfEnabled()
+    }
 
     val screenCaptureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -324,6 +359,7 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                 viewModel.onCallPermissionsGranted()
                 viewModel.refreshSystemPermissions()
                 viewModel.refreshWellbeingAndAutomation()
+                viewModel.syncFloatingCharacterIfEnabled()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -542,9 +578,17 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onSendTextCommand = { text, camBitmap -> viewModel.sendTextCommand(text, camBitmap) },
                         onClearConversations = { viewModel.clearConversations() },
                         onOpenSettings = { currentTab = PriyaTab.SETTINGS },
-                        onOpenVoiceLockSetup = { currentTab = PriyaTab.HUB },
+                        onOpenVoiceLockSetup = {
+                            requestedHubSection = HubSection.SECURITY
+                            currentTab = PriyaTab.HUB
+                        },
                         onSendMediaUri = { uri, caption -> viewModel.sendChatMediaUri(uri, caption) },
                         onLiveCameraFrame = { frame -> viewModel.sendLiveCameraFrame(frame) },
+                        onSelectOutfit = { viewModel.setAvatarOutfit(it) },
+                        onOpenAvatarStudio = {
+                            requestedHubSection = HubSection.AVATAR_STUDIO
+                            currentTab = PriyaTab.HUB
+                        },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -644,6 +688,19 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onStartLocalScreenShare = startMediaProjectionCapture,
                         onStopLocalScreenShare = { viewModel.stopLocalScreenShare() },
                         onSendRemoteCommand = { targetId, action, x, y, extra -> viewModel.sendRemoteControlCommand(targetId, action, x, y, extra) },
+                        requestedSection = requestedHubSection,
+                        onClearRequestedSection = { requestedHubSection = null },
+                        liveState = liveState,
+                        speechLevel = speechLevel,
+                        isTtsSpeaking = isTtsSpeaking,
+                        floatingCharacterVisible = floatingCharacterVisible,
+                        onSelectAvatarOutfit = { viewModel.setAvatarOutfit(it) },
+                        onImportCustomOutfit = { slot, uri -> viewModel.importCustomOutfitPhoto(slot, uri) },
+                        onToggleHomeAnimation = { viewModel.setAvatarHomeAnimEnabled(it) },
+                        onToggleFloatingCharacter = { viewModel.setFloatingCharacterEnabled(it) },
+                        onPinHomeWidget = { viewModel.requestPinPriyaHomeWidget() },
+                        onSetWallpaper = { viewModel.setWallpaperFromSelectedAvatar(it) },
+                        onTestCharacterMotion = { viewModel.testAvatarSpeechAndMotion() },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -652,10 +709,15 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         notificationAccessEnabled = permissions.notificationAccessEnabled,
                         capturedMessages = capturedMessages,
                         contactProfiles = contactProfiles,
+                        autoReplyMediaPool = autoReplyMediaPool,
                         onOpenNotificationSettings = openNotificationAccess,
                         onToggleWhatsAppAutoReply = { viewModel.setAutoReplyWhatsApp(it) },
                         onToggleMessengerAutoReply = { viewModel.setAutoReplyMessenger(it) },
                         onToggleAutoSpeakMessages = { viewModel.setAutoSpeakIncomingMessages(it) },
+                        onToggleAutoSendVideo = { viewModel.setAutoSendGalleryVideo(it) },
+                        onToggleAutoSendPhoto = { viewModel.setAutoSendGalleryPhoto(it) },
+                        onImportGalleryMedia = { uris, type -> viewModel.addGalleryAutoReplyMedia(uris, type) },
+                        onDeleteGalleryMedia = { viewModel.deleteAutoReplyMedia(it) },
                         onTestSpeechReadout = { viewModel.testIncomingMessageSpeech() },
                         onSaveAutoReplyInstruction = { viewModel.setAutoReplyInstruction(it) },
                         onSaveUserStyleProfile = { sample, strict -> viewModel.setUserReplyStyleProfile(sample, strict) },
@@ -663,6 +725,7 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onDeleteContactProfile = { viewModel.deleteContactProfile(it) },
                         onSendAiReply = { viewModel.sendAiDraftedReply(it) },
                         onSendManualReply = { id, body -> viewModel.sendManualReply(id, body) },
+                        onSendQuickGalleryMedia = { msg, type -> viewModel.sendQuickGalleryMediaReply(msg, type) },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -710,7 +773,10 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onRequestCallScreeningRole = requestCallScreeningRole,
                         onToggleOwnerVoiceLock = { viewModel.setOwnerVoiceLockEnabled(it) },
                         onToggleAntiNoiseStrict = { viewModel.setAntiNoiseStrictMode(it) },
-                        onOpenVoiceLockHub = { currentTab = PriyaTab.HUB },
+                        onOpenVoiceLockHub = {
+                            requestedHubSection = HubSection.SECURITY
+                            currentTab = PriyaTab.HUB
+                        },
                         onRequestMicAndNotifPermissions = requestMicAndNotif,
                         onRequestCallContactsPermissions = requestCallContacts,
                         onRequestLocationPermissions = requestLocationPerms,

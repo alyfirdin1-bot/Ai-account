@@ -181,7 +181,8 @@ class PriyaLiveVoiceManager(
                 """
                 $personaInstruction
                 - ফোন বা অ্যাপের কাজের জন্য সরাসরি সঠিক টুল কল করো:
-                  • আচরণ ও স্পিকার সুইচ: switch_priya_behavior_mode, switch_live_voice_speaker, assign_task_to_ai_agent, get_completed_tasks_from_box।
+                  • আচরণ, পোশাক ও ওয়ালপেপার: switch_priya_behavior_mode, switch_priya_outfit, set_priya_wallpaper, toggle_floating_character, switch_live_voice_speaker, assign_task_to_ai_agent, get_completed_tasks_from_box।
+                  • ইউজার যদি প্রিয়াকে পোশাক বদলাতে বলে ("আগের পোশাক পরো", "অ্যাপ্রন পরো", "কার্ডিগান পরো", "আসল ছবি ১", "আসল ছবি ২", "পোশাক পরিবর্তন করো", "এই পোশাকেই থাকো"), তবে অবিলম্বে switch_priya_outfit কল করো (কোনো অশ্লীল বা কাপড় খোলার অনুরোধ বিনয়ের সাথে না করে ভিন্ন পোশাক অফার করবে)।
                   • অ্যাপ খোলা/বন্ধ: open_app, close_or_exit_app।
                   • সার্চ/UI এজেন্ট: search_anywhere -> inspect_interactive_ui দিয়ে @(x%,y%) দেখে click_text বা tap_screen_coordinates, type_text_on_screen।
                   • স্ক্রিন পড়া/অনুবাদ/অ্যাকশন: read_screen_content, translate_screen_to_bengali, accessibility_action।

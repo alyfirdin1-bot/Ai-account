@@ -91,6 +91,53 @@ enum class PriyaBehaviorMode(
     }
 }
 
+enum class PriyaAvatarOutfit(
+    val id: String,
+    val labelBn: String,
+    val shortBadgeBn: String
+) {
+    CLASSIC(
+        id = "classic",
+        labelBn = "ক্লাসিক বানি আউটফিট",
+        shortBadgeBn = "ক্লাসিক বানি"
+    ),
+    KITCHEN_APRON(
+        id = "apron",
+        labelBn = "কিচেন অ্যাপ্রন লুক",
+        shortBadgeBn = "অ্যাপ্রন লুক"
+    ),
+    COZY_CARDIGAN(
+        id = "cardigan",
+        labelBn = "কার্ডিগান ও লেস টপ",
+        shortBadgeBn = "কার্ডিগান"
+    ),
+    SKETCH_APRON(
+        id = "sketch_apron",
+        labelBn = "রঙিন অ্যাপ্রন লুক (ছবি ১)",
+        shortBadgeBn = "রঙিন ছবি ১"
+    ),
+    SKETCH_CARDIGAN(
+        id = "sketch_cardigan",
+        labelBn = "রঙিন কার্ডিগান লুক (ছবি ২)",
+        shortBadgeBn = "রঙিন ছবি ২"
+    ),
+    CUSTOM_1(
+        id = "custom_1",
+        labelBn = "কাস্টম ছবি ১",
+        shortBadgeBn = "কাস্টম ১"
+    ),
+    CUSTOM_2(
+        id = "custom_2",
+        labelBn = "কাস্টম ছবি ২",
+        shortBadgeBn = "কাস্টম ২"
+    );
+
+    companion object {
+        fun fromId(id: String): PriyaAvatarOutfit =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: CLASSIC
+    }
+}
+
 data class ConversationEntry(
     val id: String,
     val role: MessageRole,
@@ -175,6 +222,19 @@ data class CapturedMessage(
     val replyText: String? = null,
     val threadContext: List<String> = emptyList(),
     val matchedRelationLabel: String? = null
+)
+
+enum class AutoReplyMediaType(val id: String, val labelBn: String) {
+    VIDEO("video", "ভিডিও"),
+    PHOTO("photo", "ছবি")
+}
+
+data class AutoReplyMediaItem(
+    val id: String,
+    val type: AutoReplyMediaType,
+    val fileName: String,
+    val localPath: String,
+    val addedAtMillis: Long = System.currentTimeMillis()
 )
 
 data class InstalledAppInfo(
@@ -360,5 +420,12 @@ data class AssistantSettings(
     val behaviorMode: PriyaBehaviorMode = PriyaBehaviorMode.WIFE,
     val customBehaviorPrompt: String = "",
     val userStyleSampleText: String = "",
-    val strictNoHallucinationGuard: Boolean = true
+    val strictNoHallucinationGuard: Boolean = true,
+    val autoSendGalleryVideoOnRequest: Boolean = true,
+    val autoSendGalleryPhotoOnRequest: Boolean = true,
+    val avatarOutfit: PriyaAvatarOutfit = PriyaAvatarOutfit.CLASSIC,
+    val customOutfit1Path: String = "",
+    val customOutfit2Path: String = "",
+    val avatarHomeAnimEnabled: Boolean = true,
+    val floatingCharacterEnabled: Boolean = false
 )

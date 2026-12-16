@@ -68,6 +68,14 @@ class AssistantSettingsRepository(private val context: Context) {
         val USER_STYLE_SAMPLE_TEXT = stringPreferencesKey("user_style_sample_text")
         val STRICT_REPLY_GUARD = booleanPreferencesKey("strict_reply_guard")
         val CONTACT_PROFILES_JSON = stringPreferencesKey("contact_profiles_json")
+        val AUTO_SEND_GALLERY_VIDEO = booleanPreferencesKey("auto_send_gallery_video")
+        val AUTO_SEND_GALLERY_PHOTO = booleanPreferencesKey("auto_send_gallery_photo")
+        val AUTO_REPLY_MEDIA_POOL_JSON = stringPreferencesKey("auto_reply_media_pool_json")
+        val AVATAR_OUTFIT_ID = stringPreferencesKey("avatar_outfit_id")
+        val CUSTOM_OUTFIT_1_PATH = stringPreferencesKey("custom_outfit_1_path")
+        val CUSTOM_OUTFIT_2_PATH = stringPreferencesKey("custom_outfit_2_path")
+        val AVATAR_HOME_ANIM_ENABLED = booleanPreferencesKey("avatar_home_anim_enabled")
+        val FLOATING_CHARACTER_ENABLED = booleanPreferencesKey("floating_character_enabled")
     }
 
     val settingsFlow: Flow<AssistantSettings> = context.assistantDataStore.data.map { prefs ->
@@ -104,12 +112,23 @@ class AssistantSettingsRepository(private val context: Context) {
             behaviorMode = PriyaBehaviorMode.fromId(prefs[Keys.BEHAVIOR_MODE] ?: PriyaBehaviorMode.WIFE.id),
             customBehaviorPrompt = prefs[Keys.CUSTOM_BEHAVIOR_PROMPT] ?: "",
             userStyleSampleText = prefs[Keys.USER_STYLE_SAMPLE_TEXT] ?: "",
-            strictNoHallucinationGuard = prefs[Keys.STRICT_REPLY_GUARD] ?: true
+            strictNoHallucinationGuard = prefs[Keys.STRICT_REPLY_GUARD] ?: true,
+            autoSendGalleryVideoOnRequest = prefs[Keys.AUTO_SEND_GALLERY_VIDEO] ?: true,
+            autoSendGalleryPhotoOnRequest = prefs[Keys.AUTO_SEND_GALLERY_PHOTO] ?: true,
+            avatarOutfit = PriyaAvatarOutfit.fromId(prefs[Keys.AVATAR_OUTFIT_ID] ?: PriyaAvatarOutfit.CLASSIC.id),
+            customOutfit1Path = prefs[Keys.CUSTOM_OUTFIT_1_PATH] ?: "",
+            customOutfit2Path = prefs[Keys.CUSTOM_OUTFIT_2_PATH] ?: "",
+            avatarHomeAnimEnabled = prefs[Keys.AVATAR_HOME_ANIM_ENABLED] ?: true,
+            floatingCharacterEnabled = prefs[Keys.FLOATING_CHARACTER_ENABLED] ?: false
         )
     }
 
     val contactProfilesFlow: Flow<List<ContactReplyProfile>> = context.assistantDataStore.data.map { prefs ->
         parseContactProfiles(prefs[Keys.CONTACT_PROFILES_JSON])
+    }
+
+    val autoReplyMediaPoolFlow: Flow<List<AutoReplyMediaItem>> = context.assistantDataStore.data.map { prefs ->
+        parseAutoReplyMediaPool(prefs[Keys.AUTO_REPLY_MEDIA_POOL_JSON])
     }
 
     val memoriesFlow: Flow<List<MemoryItem>> = context.assistantDataStore.data.map { prefs ->
@@ -154,6 +173,7 @@ class AssistantSettingsRepository(private val context: Context) {
     suspend fun getCurrentUsageLimits(): List<AppUsageLimit> = usageLimitsFlow.first()
     suspend fun getCurrentSquadTasks(): List<AiSquadTaskItem> = squadTasksFlow.first()
     suspend fun getCurrentContactProfiles(): List<ContactReplyProfile> = contactProfilesFlow.first()
+    suspend fun getCurrentAutoReplyMediaPool(): List<AutoReplyMediaItem> = autoReplyMediaPoolFlow.first()
 
     suspend fun addSquadTask(task: AiSquadTaskItem) {
         context.assistantDataStore.edit { prefs ->
@@ -245,6 +265,36 @@ class AssistantSettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setAutoSendGalleryVideo(enabled: Boolean) {
+        context.assistantDataStore.edit { it[Keys.AUTO_SEND_GALLERY_VIDEO] = enabled }
+    }
+
+    suspend fun setAutoSendGalleryPhoto(enabled: Boolean) {
+        context.assistantDataStore.edit { it[Keys.AUTO_SEND_GALLERY_PHOTO] = enabled }
+    }
+
+    suspend fun addAutoReplyMediaItems(items: List<AutoReplyMediaItem>) {
+        if (items.isEmpty()) return
+        context.assistantDataStore.edit { prefs ->
+            val current = parseAutoReplyMediaPool(prefs[Keys.AUTO_REPLY_MEDIA_POOL_JSON])
+            val merged = (items + current)
+                .distinctBy { it.localPath }
+                .take(40)
+            prefs[Keys.AUTO_REPLY_MEDIA_POOL_JSON] = serializeAutoReplyMediaPool(merged)
+        }
+    }
+
+    suspend fun deleteAutoReplyMediaItem(id: String) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseAutoReplyMediaPool(prefs[Keys.AUTO_REPLY_MEDIA_POOL_JSON])
+            current.firstOrNull { it.id == id }?.let { item ->
+                runCatching { java.io.File(item.localPath).delete() }
+            }
+            val updated = current.filterNot { it.id == id }
+            prefs[Keys.AUTO_REPLY_MEDIA_POOL_JSON] = serializeAutoReplyMediaPool(updated)
+        }
+    }
+
     suspend fun setAppLockEnabled(enabled: Boolean) {
         context.assistantDataStore.edit { it[Keys.APP_LOCK_ENABLED] = enabled }
     }
@@ -274,6 +324,30 @@ class AssistantSettingsRepository(private val context: Context) {
 
     suspend fun setFloatingOrbEnabled(enabled: Boolean) {
         context.assistantDataStore.edit { it[Keys.FLOATING_ORB_ENABLED] = enabled }
+    }
+
+    suspend fun setAvatarOutfit(outfit: PriyaAvatarOutfit) {
+        context.assistantDataStore.edit { it[Keys.AVATAR_OUTFIT_ID] = outfit.id }
+    }
+
+    suspend fun setCustomOutfitPath(slot: Int, localPath: String) {
+        context.assistantDataStore.edit { prefs ->
+            if (slot == 1) {
+                prefs[Keys.CUSTOM_OUTFIT_1_PATH] = localPath
+                if (localPath.isNotBlank()) prefs[Keys.AVATAR_OUTFIT_ID] = PriyaAvatarOutfit.CUSTOM_1.id
+            } else {
+                prefs[Keys.CUSTOM_OUTFIT_2_PATH] = localPath
+                if (localPath.isNotBlank()) prefs[Keys.AVATAR_OUTFIT_ID] = PriyaAvatarOutfit.CUSTOM_2.id
+            }
+        }
+    }
+
+    suspend fun setAvatarHomeAnimEnabled(enabled: Boolean) {
+        context.assistantDataStore.edit { it[Keys.AVATAR_HOME_ANIM_ENABLED] = enabled }
+    }
+
+    suspend fun setFloatingCharacterEnabled(enabled: Boolean) {
+        context.assistantDataStore.edit { it[Keys.FLOATING_CHARACTER_ENABLED] = enabled }
     }
 
     suspend fun setCallerIdAnnounceEnabled(enabled: Boolean) {
@@ -821,6 +895,47 @@ class AssistantSettingsRepository(private val context: Context) {
                 put("customToneNote", p.customToneNote)
                 put("sampleUserPhrases", p.sampleUserPhrases)
                 put("autoReplyAllowed", p.autoReplyAllowed)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun parseAutoReplyMediaPool(raw: String?): List<AutoReplyMediaItem> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val obj = arr.getJSONObject(i)
+                val path = obj.optString("localPath", "")
+                if (path.isBlank() || !java.io.File(path).exists()) {
+                    null
+                } else {
+                    val type = if (obj.optString("type") == AutoReplyMediaType.VIDEO.id) {
+                        AutoReplyMediaType.VIDEO
+                    } else {
+                        AutoReplyMediaType.PHOTO
+                    }
+                    AutoReplyMediaItem(
+                        id = obj.optString("id", UUID.randomUUID().toString()),
+                        type = type,
+                        fileName = obj.optString("fileName", "media"),
+                        localPath = path,
+                        addedAtMillis = obj.optLong("addedAtMillis", System.currentTimeMillis())
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeAutoReplyMediaPool(items: List<AutoReplyMediaItem>): String {
+        val arr = JSONArray()
+        items.forEach { item ->
+            arr.put(JSONObject().apply {
+                put("id", item.id)
+                put("type", item.type.id)
+                put("fileName", item.fileName)
+                put("localPath", item.localPath)
+                put("addedAtMillis", item.addedAtMillis)
             })
         }
         return arr.toString()

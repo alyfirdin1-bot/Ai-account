@@ -51,6 +51,9 @@ class PriyaSpeechAnnouncer(private val context: Context) {
             return
         }
 
+        val estimatedDurationMs = (clean.length * 75L).coerceIn(1600L, 12_000L)
+        AppStateBus.triggerPreviewSpeech(estimatedDurationMs)
+
         ensureInitialized()
         if (!isReady || tts == null) {
             if (flushCurrent) pendingQueue.clear()

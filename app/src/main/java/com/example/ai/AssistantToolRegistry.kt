@@ -12,6 +12,7 @@ import com.example.data.FinanceType
 import com.example.data.ImageGenUiState
 import com.example.data.InterpreterLanguage
 import com.example.data.MessageRole
+import com.example.data.PriyaAvatarOutfit
 import com.example.data.PriyaBehaviorMode
 import com.example.device.DeviceController
 import com.example.device.PriyaCallManager
@@ -341,6 +342,27 @@ class AssistantToolRegistry(
                 "auto_reply_allowed" to Schema.boolean("True to auto-send, false for draft-only.")
             ),
             optionalParameters = listOf("tone_note", "sample_phrases", "auto_reply_allowed")
+        ),
+        FunctionDeclaration(
+            name = "switch_priya_outfit",
+            description = "Switches Priya's animated outfit in real time and keeps it active persistently ('classic' for original bunny outfit, 'apron' for colored apron outfit, 'cardigan' for colored cozy cardigan outfit, 'sketch_apron' or 'sketch_cardigan' for the user's exact uploaded original pictures, 'custom_1' or 'custom_2' for user custom photos). Always refuse undressing/nudity requests politely and offer outfit switching instead.",
+            parameters = mapOf(
+                "outfit" to Schema.string("'classic'|'apron'|'cardigan'|'sketch_apron'|'sketch_cardigan'|'custom_1'|'custom_2'"),
+                "note" to Schema.string("Optional outfit preference note.")
+            ),
+            optionalParameters = listOf("note")
+        ),
+        FunctionDeclaration(
+            name = "toggle_floating_character",
+            description = "Shows or hides Priya's animated floating character overlay on top of the phone's Home Screen so user can touch and drag her anywhere.",
+            parameters = mapOf("show" to Schema.boolean("True to display floating animated Priya on screen, false to hide."))
+        ),
+        FunctionDeclaration(
+            name = "set_priya_wallpaper",
+            description = "Sets Priya's currently active outfit photo (or custom photo) directly as the phone's Home Screen wallpaper, Lock Screen wallpaper, or both.",
+            parameters = mapOf(
+                "target" to Schema.string("'home'|'lock'|'both'")
+            )
         )
     )
 
@@ -870,6 +892,88 @@ class AssistantToolRegistry(
                             "$contactName-এর সাথে আপনার '${relation.labelBn}' সম্পর্ক এবং কথা বলার ধরন সেভ করা হয়েছে। এখন থেকে মেসেজ এলে ঠিক আপনার মতো করেই রিপ্লাই দেবে।"
                         )
                     }
+                }
+
+                "switch_priya_outfit" -> {
+                    val raw = call.argString("outfit").lowercase()
+                    val current = settingsRepository.getCurrentSettings()
+                    val target = when {
+                        raw.contains("sketch_cardigan") || raw.contains("আসল ছবি ২") || raw.contains("রঙিন ছবি ২") || (raw.contains("আসল") && raw.contains("কার্ডিগান")) -> PriyaAvatarOutfit.SKETCH_CARDIGAN
+                        raw.contains("sketch_apron") || raw.contains("আসল ছবি ১") || raw.contains("রঙিন ছবি ১") || raw.contains("আসল") || raw.contains("স্কেচ") -> PriyaAvatarOutfit.SKETCH_APRON
+                        raw.contains("apron") || raw.contains("অ্যাপ্রন") || raw.contains("রান্না") || raw.contains("দ্বিতীয়") || raw.contains("২") -> PriyaAvatarOutfit.KITCHEN_APRON
+                        raw.contains("cardigan") || raw.contains("কার্ডিগান") || raw.contains("হুডি") || raw.contains("শার্ট") || raw.contains("তৃতীয়") || raw.contains("৩") -> PriyaAvatarOutfit.COZY_CARDIGAN
+                        raw.contains("custom_2") -> PriyaAvatarOutfit.CUSTOM_2
+                        raw.contains("custom") -> PriyaAvatarOutfit.CUSTOM_1
+                        raw.contains("next") || raw.contains("পরিবর্তন") || raw.contains("অন্য") || raw.contains("আরেক") -> {
+                            when (current.avatarOutfit) {
+                                PriyaAvatarOutfit.CLASSIC -> PriyaAvatarOutfit.KITCHEN_APRON
+                                PriyaAvatarOutfit.KITCHEN_APRON -> PriyaAvatarOutfit.COZY_CARDIGAN
+                                PriyaAvatarOutfit.COZY_CARDIGAN -> PriyaAvatarOutfit.SKETCH_APRON
+                                PriyaAvatarOutfit.SKETCH_APRON -> PriyaAvatarOutfit.SKETCH_CARDIGAN
+                                else -> PriyaAvatarOutfit.CLASSIC
+                            }
+                        }
+                        else -> PriyaAvatarOutfit.CLASSIC
+                    }
+                    if ((target == PriyaAvatarOutfit.CUSTOM_1 && current.customOutfit1Path.isBlank()) ||
+                        (target == PriyaAvatarOutfit.CUSTOM_2 && current.customOutfit2Path.isBlank())
+                    ) {
+                        resultPayload(
+                            false,
+                            "এই কাস্টম পোশাকের স্লটে কোনো ছবি যোগ করা নেই। স্মার্ট হাব -> 'পোশাক ও হোম স্টুডিও' থেকে ছবি যোগ করুন।"
+                        )
+                    } else {
+                        settingsRepository.setAvatarOutfit(target)
+                        context.sendBroadcast(
+                            android.content.Intent("com.example.ACTION_PRIYA_WIDGET_UPDATE")
+                                .setPackage(context.packageName)
+                        )
+                        logToolBadge("পোশাক পরিবর্তন: ${target.labelBn}")
+                        resultPayload(
+                            true,
+                            "প্রিয়ার পোশাক এখন রিয়েল-টাইমে '${target.labelBn}' করা হয়েছে এবং পরবর্তীতে না বদলানো পর্যন্ত এই পোশাকেই থাকবে।"
+                        )
+                    }
+                }
+
+                "toggle_floating_character" -> {
+                    val show = call.argBoolean("show", true)
+                    if (show && !android.provider.Settings.canDrawOverlays(context)) {
+                        resultPayload(
+                            false,
+                            "ফোনের হোম স্ক্রিনের উপরে ফ্লোটিং প্রিয়াকে দেখাতে 'Display over other apps' অনুমতি প্রয়োজন। স্টুডিও থেকে অনুমতি অন করুন।"
+                        )
+                    } else {
+                        settingsRepository.setFloatingCharacterEnabled(show)
+                        context.sendBroadcast(
+                            android.content.Intent("com.example.ACTION_PRIYA_FLOATING_CHARACTER_SYNC")
+                                .putExtra("show", show)
+                                .setPackage(context.packageName)
+                        )
+                        logToolBadge(if (show) "ফ্লোটিং প্রিয়া চালু" else "ফ্লোটিং প্রিয়া বন্ধ")
+                        resultPayload(
+                            true,
+                            if (show) "ফোনের স্ক্রিনের উপরে এনিমেটেড ফ্লোটিং প্রিয়াকে চালু করা হয়েছে—এখন যেকোনো জায়গায় ছুঁয়ে সরাতে পারবেন।" else "ফ্লোটিং প্রিয়াকে লুকানো হয়েছে।"
+                        )
+                    }
+                }
+
+                "set_priya_wallpaper" -> {
+                    val rawTarget = call.argString("target").lowercase()
+                    val wpTarget = when {
+                        rawTarget.contains("lock") || rawTarget.contains("লক") -> com.example.device.PriyaWallpaperTarget.LOCK
+                        rawTarget.contains("home") || rawTarget.contains("হোম") -> com.example.device.PriyaWallpaperTarget.HOME
+                        else -> com.example.device.PriyaWallpaperTarget.BOTH
+                    }
+                    val current = settingsRepository.getCurrentSettings()
+                    val wpRes = com.example.device.PriyaWallpaperHelper.setPriyaAsWallpaper(context, current, wpTarget)
+                    if (wpRes.isSuccess) {
+                        logToolBadge("ওয়ালপেপার: ${wpTarget.labelBn}")
+                    }
+                    resultPayload(
+                        wpRes.isSuccess,
+                        wpRes.getOrElse { it.localizedMessage ?: "ওয়ালপেপার সেট করা যায়নি।" }
+                    )
                 }
 
                 else -> resultPayload(false, "অজানা ফাংশন: ${call.name}")

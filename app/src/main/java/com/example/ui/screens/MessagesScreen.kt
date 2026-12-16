@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -29,8 +33,10 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -61,6 +67,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.AssistantSettings
+import com.example.data.AutoReplyMediaItem
+import com.example.data.AutoReplyMediaType
 import com.example.data.AutoReplyStatus
 import com.example.data.CapturedMessage
 import com.example.data.ContactRelationType
@@ -84,10 +92,15 @@ fun MessagesScreen(
     notificationAccessEnabled: Boolean,
     capturedMessages: List<CapturedMessage>,
     contactProfiles: List<ContactReplyProfile> = emptyList(),
+    autoReplyMediaPool: List<AutoReplyMediaItem> = emptyList(),
     onOpenNotificationSettings: () -> Unit,
     onToggleWhatsAppAutoReply: (Boolean) -> Unit,
     onToggleMessengerAutoReply: (Boolean) -> Unit,
     onToggleAutoSpeakMessages: (Boolean) -> Unit,
+    onToggleAutoSendVideo: (Boolean) -> Unit = {},
+    onToggleAutoSendPhoto: (Boolean) -> Unit = {},
+    onImportGalleryMedia: (List<Uri>, AutoReplyMediaType) -> Unit = { _, _ -> },
+    onDeleteGalleryMedia: (AutoReplyMediaItem) -> Unit = {},
     onTestSpeechReadout: () -> Unit,
     onSaveAutoReplyInstruction: (String) -> Unit,
     onSaveUserStyleProfile: (String, Boolean) -> Unit = { _, _ -> },
@@ -95,8 +108,24 @@ fun MessagesScreen(
     onDeleteContactProfile: (String) -> Unit = {},
     onSendAiReply: (CapturedMessage) -> Unit,
     onSendManualReply: (String, String) -> Unit,
+    onSendQuickGalleryMedia: (CapturedMessage, AutoReplyMediaType) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 10)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onImportGalleryMedia(uris, AutoReplyMediaType.VIDEO)
+        }
+    }
+
+    val photoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(maxItems = 15)
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            onImportGalleryMedia(uris, AutoReplyMediaType.PHOTO)
+        }
+    }
     var instructionDraft by remember(settings.autoReplyInstruction) {
         mutableStateOf(settings.autoReplyInstruction)
     }
@@ -515,6 +544,217 @@ fun MessagesScreen(
             }
         }
 
+        // Gallery Video & Photo Auto-Reply Vault Card
+        item {
+            val savedVideos = remember(autoReplyMediaPool) {
+                autoReplyMediaPool.filter { it.type == AutoReplyMediaType.VIDEO }
+            }
+            val savedPhotos = remember(autoReplyMediaPool) {
+                autoReplyMediaPool.filter { it.type == AutoReplyMediaType.PHOTO }
+            }
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MidnightCard,
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxWidth()
+                    .border(1.dp, MidnightOutline, RoundedCornerShape(22.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.VideoLibrary,
+                            contentDescription = null,
+                            tint = PriyaAmber,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "গ্যালারি ভিডিও ও ছবি অটো-রিপ্লাই",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Messenger বা WhatsApp-এ কেউ 'ভিডিও দাও', 'গ্যালারি থেকে একটি ভিডিও দাও' বা 'ছবি/ফটো দাও' লিখলেই প্রিয়া স্বয়ংক্রিয়ভাবে গ্যালারি থেকে ভিডিও বা ছবি পাঠিয়ে দেবে।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "'ভিডিও দাও' বললে অটো ভিডিও",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "জমা আছে: ${savedVideos.size}টি ভিডিও (গ্যালারি ভল্ট)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (savedVideos.isEmpty()) PriyaAmber else PriyaEmerald
+                            )
+                        }
+                        Switch(
+                            checked = settings.autoSendGalleryVideoOnRequest,
+                            onCheckedChange = onToggleAutoSendVideo,
+                            colors = SwitchDefaults.colors(checkedTrackColor = PriyaTeal),
+                            modifier = Modifier.testTag("auto_send_video_switch")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "'ছবি/ফটো দাও' বললে অটো ছবি",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = "জমা আছে: ${savedPhotos.size}টি ছবি (গ্যালারি ভল্ট)",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (savedPhotos.isEmpty()) PriyaAmber else PriyaEmerald
+                            )
+                        }
+                        Switch(
+                            checked = settings.autoSendGalleryPhotoOnRequest,
+                            onCheckedChange = onToggleAutoSendPhoto,
+                            colors = SwitchDefaults.colors(checkedTrackColor = PriyaTeal),
+                            modifier = Modifier.testTag("auto_send_photo_switch")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                videoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("add_autoreply_videos_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VideoLibrary,
+                                contentDescription = "গ্যালারি থেকে ভিডিও যোগ করুন",
+                                tint = PriyaAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "ভিডিও যোগ",
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                photoPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("add_autoreply_photos_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.PhotoLibrary,
+                                contentDescription = "গ্যালারি থেকে ছবি যোগ করুন",
+                                tint = PriyaSky,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "ছবি যোগ",
+                                color = TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+
+                    if (autoReplyMediaPool.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            autoReplyMediaPool.take(6).forEach { mediaItem ->
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MidnightSurfaceVariant,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = if (mediaItem.type == AutoReplyMediaType.VIDEO) {
+                                                Icons.Filled.VideoLibrary
+                                            } else {
+                                                Icons.Filled.PhotoLibrary
+                                            },
+                                            contentDescription = mediaItem.type.labelBn,
+                                            tint = if (mediaItem.type == AutoReplyMediaType.VIDEO) PriyaAmber else PriyaSky,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "${mediaItem.type.labelBn}: ${mediaItem.fileName}",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        IconButton(
+                                            onClick = { onDeleteGalleryMedia(mediaItem) },
+                                            modifier = Modifier.testTag("delete_gallery_media_${mediaItem.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Delete,
+                                                contentDescription = "মিডিয়া মুছুন",
+                                                tint = PriyaRose
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = "টিপস: উপরের বাটন চেপে আপনার পছন্দের কিছু ভিডিও ও ছবি যোগ করে রাখলে ব্যাকগ্রাউন্ড থেকেই সাথে সাথে পাঠানো যাবে।",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
         // User Style DNA & Anti-Hallucination Guard Card
         item {
             Surface(
@@ -799,7 +1039,9 @@ fun MessagesScreen(
                         )
                     },
                     onSendAiReply = { onSendAiReply(msg) },
-                    onSendManualReply = { text -> onSendManualReply(msg.id, text) }
+                    onSendManualReply = { text -> onSendManualReply(msg.id, text) },
+                    onSendQuickVideo = { onSendQuickGalleryMedia(msg, AutoReplyMediaType.VIDEO) },
+                    onSendQuickPhoto = { onSendQuickGalleryMedia(msg, AutoReplyMediaType.PHOTO) }
                 )
             }
         }
@@ -908,7 +1150,9 @@ private fun CapturedMessageCard(
     hasSavedProfile: Boolean,
     onConfigureContact: () -> Unit,
     onSendAiReply: () -> Unit,
-    onSendManualReply: (String) -> Unit
+    onSendManualReply: (String) -> Unit,
+    onSendQuickVideo: () -> Unit,
+    onSendQuickPhoto: () -> Unit
 ) {
     var quickReplyText by remember { mutableStateOf("") }
 
@@ -1093,6 +1337,54 @@ private fun CapturedMessageCard(
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Gemini AI দিয়ে স্মার্ট রিপ্লাই পাঠান", color = TextPrimary)
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onSendQuickVideo,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("quick_send_video_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.VideoLibrary,
+                            contentDescription = "ভিডিও পাঠান",
+                            tint = PriyaAmber,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "ভিডিও পাঠান",
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onSendQuickPhoto,
+                        modifier = Modifier
+                            .weight(1f)
+                            .minimumInteractiveComponentSize()
+                            .testTag("quick_send_photo_${message.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PhotoLibrary,
+                            contentDescription = "ছবি পাঠান",
+                            tint = PriyaSky,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "ছবি পাঠান",
+                            color = TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

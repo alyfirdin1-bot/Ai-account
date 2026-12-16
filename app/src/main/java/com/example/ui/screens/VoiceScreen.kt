@@ -45,6 +45,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Checkroom
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
@@ -66,6 +67,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
@@ -104,6 +106,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.ConversationEntry
 import com.example.data.LiveVoiceState
 import com.example.data.MessageRole
+import com.example.data.PriyaAvatarOutfit
 import com.example.data.PriyaBehaviorMode
 import com.example.data.VoiceGateStatus
 import com.example.device.PriyaSpeechAnnouncer
@@ -145,6 +148,8 @@ fun VoiceScreen(
     onOpenVoiceLockSetup: () -> Unit,
     onSendMediaUri: (Uri, String) -> Unit = { _, _ -> },
     onLiveCameraFrame: (Bitmap) -> Unit = {},
+    onSelectOutfit: (PriyaAvatarOutfit) -> Unit = {},
+    onOpenAvatarStudio: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -299,14 +304,81 @@ fun VoiceScreen(
                     PriyaFullBodyCharacterStage(
                         liveState = liveState,
                         behaviorMode = settings.behaviorMode,
+                        avatarOutfit = settings.avatarOutfit,
+                        customOutfit1Path = settings.customOutfit1Path,
+                        customOutfit2Path = settings.customOutfit2Path,
+                        enableIdleAnimation = settings.avatarHomeAnimEnabled,
                         speechLevel = priyaSpeechLevel,
                         isTtsSpeaking = isTtsSpeaking,
                         onClick = { showFullBodyPreviewDialog = false },
                         showExpressionTag = true,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(460.dp)
+                            .height(400.dp)
                     )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val quickOutfits = buildList {
+                            add(PriyaAvatarOutfit.CLASSIC)
+                            add(PriyaAvatarOutfit.KITCHEN_APRON)
+                            add(PriyaAvatarOutfit.COZY_CARDIGAN)
+                            add(PriyaAvatarOutfit.SKETCH_APRON)
+                            add(PriyaAvatarOutfit.SKETCH_CARDIGAN)
+                            if (settings.customOutfit1Path.isNotBlank()) add(PriyaAvatarOutfit.CUSTOM_1)
+                            if (settings.customOutfit2Path.isNotBlank()) add(PriyaAvatarOutfit.CUSTOM_2)
+                        }
+                        quickOutfits.forEach { outfit ->
+                            FilterChip(
+                                selected = settings.avatarOutfit == outfit,
+                                onClick = { onSelectOutfit(outfit) },
+                                label = { Text(outfit.shortBadgeBn, style = MaterialTheme.typography.labelSmall) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PriyaTeal,
+                                    selectedLabelColor = MidnightVoid,
+                                    containerColor = MidnightSurfaceVariant,
+                                    labelColor = TextPrimary
+                                ),
+                                modifier = Modifier.testTag("dialog_outfit_chip_${outfit.id}")
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                AppStateBus.triggerPreviewSpeech(4_000L)
+                                speechAnnouncer.speak("হ্যালো! দেখো যেকোনো এনিমেশন পোশাকেই কথা বলার সময় আমার চোখ, মুখ আর হাত সব সুন্দরভাবে নড়ছে!", flushCurrent = true)
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = PriyaTeal, contentColor = MidnightVoid),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("dialog_test_motion_button")
+                        ) {
+                            Text("নড়াচড়া টেস্ট")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                showFullBodyPreviewDialog = false
+                                onOpenAvatarStudio()
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("dialog_open_avatar_studio_button")
+                        ) {
+                            Text("পোশাক স্টুডিও", color = TextPrimary)
+                        }
+                    }
                 }
             }
         }
@@ -477,8 +549,95 @@ fun VoiceScreen(
                     onOrbClick = {
                         if (!hasMicPermission) onRequestMicPermission() else onToggleLiveVoice()
                     },
-                    onFullBodyClick = { showFullBodyPreviewDialog = true }
+                    onFullBodyClick = { showFullBodyPreviewDialog = true },
+                    onCycleOutfit = {
+                        val next = when (settings.avatarOutfit) {
+                            PriyaAvatarOutfit.CLASSIC -> PriyaAvatarOutfit.KITCHEN_APRON
+                            PriyaAvatarOutfit.KITCHEN_APRON -> PriyaAvatarOutfit.COZY_CARDIGAN
+                            PriyaAvatarOutfit.COZY_CARDIGAN -> PriyaAvatarOutfit.SKETCH_APRON
+                            PriyaAvatarOutfit.SKETCH_APRON -> PriyaAvatarOutfit.SKETCH_CARDIGAN
+                            PriyaAvatarOutfit.SKETCH_CARDIGAN -> if (settings.customOutfit1Path.isNotBlank()) PriyaAvatarOutfit.CUSTOM_1 else PriyaAvatarOutfit.CLASSIC
+                            PriyaAvatarOutfit.CUSTOM_1 -> if (settings.customOutfit2Path.isNotBlank()) PriyaAvatarOutfit.CUSTOM_2 else PriyaAvatarOutfit.CLASSIC
+                            PriyaAvatarOutfit.CUSTOM_2 -> PriyaAvatarOutfit.CLASSIC
+                        }
+                        onSelectOutfit(next)
+                    }
                 )
+
+                Spacer(modifier = Modifier.height(6.dp))
+
+                // Instant Anime Character Switcher Bar on Voice Screen
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = PriyaTeal.copy(alpha = 0.16f)
+                    ) {
+                        Text(
+                            text = "এনিমে:",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = PriyaTeal,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 5.dp)
+                        )
+                    }
+
+                    val allOutfits = buildList {
+                        add(PriyaAvatarOutfit.CLASSIC)
+                        add(PriyaAvatarOutfit.KITCHEN_APRON)
+                        add(PriyaAvatarOutfit.COZY_CARDIGAN)
+                        add(PriyaAvatarOutfit.SKETCH_APRON)
+                        add(PriyaAvatarOutfit.SKETCH_CARDIGAN)
+                        if (settings.customOutfit1Path.isNotBlank()) add(PriyaAvatarOutfit.CUSTOM_1)
+                        if (settings.customOutfit2Path.isNotBlank()) add(PriyaAvatarOutfit.CUSTOM_2)
+                    }
+
+                    allOutfits.forEach { outfit ->
+                        val isSelected = settings.avatarOutfit == outfit
+                        FilterChip(
+                            selected = isSelected,
+                            onClick = { onSelectOutfit(outfit) },
+                            label = {
+                                Text(
+                                    text = outfit.shortBadgeBn,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                )
+                            },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = PriyaTeal,
+                                selectedLabelColor = MidnightVoid,
+                                containerColor = MidnightSurfaceVariant,
+                                labelColor = TextPrimary
+                            ),
+                            modifier = Modifier.testTag("voice_screen_outfit_${outfit.id}")
+                        )
+                    }
+
+                    AssistChip(
+                        onClick = {
+                            AppStateBus.triggerPreviewSpeech(4_000L)
+                            speechAnnouncer.speak("হ্যালো! দেখো যেকোনো এনিমেশন পোশাকেই কথা বলার সময় আমার চোখ, মুখ আর হাত সব সুন্দরভাবে নড়ছে!", flushCurrent = true)
+                        },
+                        label = {
+                            Text(
+                                text = "🎬 নড়াচড়া টেস্ট",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                        },
+                        colors = AssistChipDefaults.assistChipColors(
+                            containerColor = PriyaAmber.copy(alpha = 0.18f),
+                            labelColor = PriyaAmber
+                        ),
+                        modifier = Modifier.testTag("voice_test_character_motion_chip")
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(8.dp))
@@ -500,13 +659,37 @@ fun VoiceScreen(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // Quick Voice Command Suggestions
+            // Quick Voice Command & Studio Suggestions
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                AssistChip(
+                    onClick = onOpenAvatarStudio,
+                    label = {
+                        Text(
+                            text = "পোশাক ও হোম স্টুডিও",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.Checkroom,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = PriyaTeal
+                        )
+                    },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = MidnightCard,
+                        labelColor = PriyaTeal
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("voice_open_avatar_studio_chip")
+                )
                 quickCommands.forEachIndexed { idx, cmd ->
                     AssistChip(
                         onClick = { onSendTextCommand(cmd, if (liveCameraActive) latestCameraFrame else null) },
@@ -758,7 +941,8 @@ private fun LiveVoiceHeroCard(
     voiceGateStatus: VoiceGateStatus,
     hasMicPermission: Boolean,
     onOrbClick: () -> Unit,
-    onFullBodyClick: () -> Unit
+    onFullBodyClick: () -> Unit,
+    onCycleOutfit: () -> Unit = {}
 ) {
     val isSpeakingActive = (liveState is LiveVoiceState.Speaking) || isTtsSpeaking || (speechLevel > 0.05f)
     val isLive = (liveState !is LiveVoiceState.Idle && liveState !is LiveVoiceState.Error) || isTtsSpeaking
@@ -796,7 +980,7 @@ private fun LiveVoiceHeroCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(235.dp)
+            .height(250.dp)
             .clip(RoundedCornerShape(24.dp))
             .border(1.dp, accentColor.copy(alpha = 0.38f), RoundedCornerShape(24.dp))
     ) {
@@ -830,11 +1014,15 @@ private fun LiveVoiceHeroCard(
             PriyaFullBodyCharacterStage(
                 liveState = liveState,
                 behaviorMode = settings.behaviorMode,
+                avatarOutfit = settings.avatarOutfit,
+                customOutfit1Path = settings.customOutfit1Path,
+                customOutfit2Path = settings.customOutfit2Path,
+                enableIdleAnimation = settings.avatarHomeAnimEnabled,
                 speechLevel = speechLevel,
                 isTtsSpeaking = isTtsSpeaking,
-                onClick = onFullBodyClick,
+                onClick = onCycleOutfit,
                 modifier = Modifier
-                    .width(152.dp)
+                    .width(158.dp)
                     .fillMaxHeight()
             )
 

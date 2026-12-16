@@ -297,6 +297,98 @@ class PriyaAccessibilityService : AccessibilityService() {
         }
     }
 
+    fun scheduleAutoSendMediaShare(
+        targetPackage: String,
+        recipient: String,
+        hasDirectJid: Boolean
+    ) {
+        autoSendJob?.cancel()
+        autoSendJob = serviceScope.launch(Dispatchers.Main) {
+            val cleanRecipient = recipient.trim()
+            var appReady = false
+            repeat(12) {
+                if (!isActive) return@launch
+                delay(350L)
+                val pkg = rootInActiveWindow?.packageName?.toString().orEmpty()
+                if (pkg == targetPackage || pkg.startsWith(targetPackage)) {
+                    appReady = true
+                    return@repeat
+                }
+            }
+            if (!appReady) return@launch
+
+            if (!hasDirectJid && cleanRecipient.isNotEmpty()) {
+                var selectedRecipient = false
+                val initialRoot = rootInActiveWindow
+                if (initialRoot != null) {
+                    selectedRecipient = findAndClickRecipientResult(initialRoot, cleanRecipient)
+                }
+                if (!selectedRecipient) {
+                    var searchBox = findSearchEditableNode(rootInActiveWindow)
+                    if (searchBox == null) {
+                        clickSearchTrigger(rootInActiveWindow)
+                        delay(550L)
+                        repeat(4) {
+                            searchBox = findSearchEditableNode(rootInActiveWindow)
+                            if (searchBox != null) return@repeat
+                            delay(250L)
+                        }
+                    }
+                    val activeSearch = searchBox
+                    if (activeSearch != null && setNodeText(activeSearch, cleanRecipient)) {
+                        delay(850L)
+                        repeat(4) {
+                            val r = rootInActiveWindow
+                            if (r != null && findAndClickRecipientResult(r, cleanRecipient)) {
+                                selectedRecipient = true
+                                return@repeat
+                            }
+                            delay(350L)
+                        }
+                    }
+                }
+                if (selectedRecipient) {
+                    delay(450L)
+                    clickNextOrConfirmOnShareSheet()
+                }
+            }
+
+            repeat(12) {
+                if (!isActive) return@launch
+                delay(420L)
+                if (clickSendButtonOnCurrentScreen(allowMediaDesc = true)) {
+                    AppStateBus.appendConversation(MessageRole.TOOL, "গ্যালারির মিডিয়া অটো-সেন্ড করা হয়েছে")
+                    return@launch
+                }
+                clickNextOrConfirmOnShareSheet()
+            }
+        }
+    }
+
+    private fun clickNextOrConfirmOnShareSheet(): Boolean {
+        val root = rootInActiveWindow ?: return false
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            if (node.isVisibleToUser) {
+                val desc = node.contentDescription?.toString()?.lowercase().orEmpty()
+                val text = node.text?.toString()?.lowercase().orEmpty()
+                val viewId = node.viewIdResourceName?.lowercase().orEmpty()
+                val isNext = text == "next" || text == "done" || text == "পরবর্তী" ||
+                    desc == "next" || desc == "done" ||
+                    viewId.endsWith(":id/next") || viewId.contains("next_button")
+                if (isNext && clickNodeOrParent(node)) {
+                    return true
+                }
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return false
+    }
+
     fun scheduleOpenSearchTypeAndSend(
         targetPackage: String,
         recipient: String,
@@ -516,9 +608,13 @@ class PriyaAccessibilityService : AccessibilityService() {
         return false
     }
 
-    private fun clickSendButtonOnCurrentScreen(): Boolean {
+    private fun clickSendButtonOnCurrentScreen(allowMediaDesc: Boolean = false): Boolean {
         val root = rootInActiveWindow ?: return false
-        val excluded = listOf("voice", "audio", "record", "mic", "camera", "attach", "photo", "emoji", "sticker", "gif", "call", "video")
+        val excluded = if (allowMediaDesc) {
+            listOf("voice", "audio", "record", "mic", "camera", "attach", "emoji", "sticker", "gif", "call")
+        } else {
+            listOf("voice", "audio", "record", "mic", "camera", "attach", "photo", "emoji", "sticker", "gif", "call", "video")
+        }
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         while (queue.isNotEmpty()) {
