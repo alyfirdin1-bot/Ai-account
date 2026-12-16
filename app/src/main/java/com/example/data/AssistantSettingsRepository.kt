@@ -34,6 +34,7 @@ class AssistantSettingsRepository(private val context: Context) {
         val APP_LOCK_ENABLED = booleanPreferencesKey("app_lock_enabled")
         val APP_LOCK_PIN = stringPreferencesKey("app_lock_pin")
         val LOCKED_PACKAGES = stringSetPreferencesKey("locked_packages")
+        val APP_LOCK_RELOCK_IMMEDIATELY = booleanPreferencesKey("app_lock_relock_immediately")
         val FLOATING_ORB_ENABLED = booleanPreferencesKey("floating_orb_enabled")
         val CALLER_ID_ANNOUNCE_ENABLED = booleanPreferencesKey("caller_id_announce_enabled")
         val AUTO_ANSWER_CALLS_ENABLED = booleanPreferencesKey("auto_answer_calls_enabled")
@@ -91,6 +92,7 @@ class AssistantSettingsRepository(private val context: Context) {
             appLockEnabled = prefs[Keys.APP_LOCK_ENABLED] ?: true,
             appLockPin = prefs[Keys.APP_LOCK_PIN] ?: "1234",
             lockedPackages = prefs[Keys.LOCKED_PACKAGES] ?: emptySet(),
+            appLockRelockImmediately = prefs[Keys.APP_LOCK_RELOCK_IMMEDIATELY] ?: true,
             floatingOrbEnabled = prefs[Keys.FLOATING_ORB_ENABLED] ?: false,
             callerIdAnnounceEnabled = prefs[Keys.CALLER_ID_ANNOUNCE_ENABLED] ?: true,
             autoAnswerCallsEnabled = prefs[Keys.AUTO_ANSWER_CALLS_ENABLED] ?: true,
@@ -320,6 +322,10 @@ class AssistantSettingsRepository(private val context: Context) {
             if (locked) current.add(packageName) else current.remove(packageName)
             prefs[Keys.LOCKED_PACKAGES] = current
         }
+    }
+
+    suspend fun setAppLockRelockImmediately(immediately: Boolean) {
+        context.assistantDataStore.edit { it[Keys.APP_LOCK_RELOCK_IMMEDIATELY] = immediately }
     }
 
     suspend fun setFloatingOrbEnabled(enabled: Boolean) {

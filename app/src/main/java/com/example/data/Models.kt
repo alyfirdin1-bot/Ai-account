@@ -399,6 +399,7 @@ data class AssistantSettings(
     val appLockEnabled: Boolean = true,
     val appLockPin: String = "1234",
     val lockedPackages: Set<String> = emptySet(),
+    val appLockRelockImmediately: Boolean = true,
     val floatingOrbEnabled: Boolean = false,
     val callerIdAnnounceEnabled: Boolean = true,
     val autoAnswerCallsEnabled: Boolean = true,

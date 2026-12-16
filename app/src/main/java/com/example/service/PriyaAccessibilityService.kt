@@ -2,6 +2,10 @@ package com.example.service
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Path
 import android.graphics.Rect
@@ -12,6 +16,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.InputMethodManager
 import com.example.data.AppStateBus
 import com.example.data.MessageRole
 import com.example.device.PriyaSpeechAnnouncer
@@ -33,12 +38,41 @@ class PriyaAccessibilityService : AccessibilityService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var autoSendJob: Job? = null
 
+    private val screenLockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF,
+                Intent.ACTION_USER_PRESENT -> {
+                    AppStateBus.clearAllTemporaryUnlocks()
+                    try {
+                        PriyaAppGraph.get(applicationContext).appLockOverlayManager.dismiss()
+                    } catch (_: Exception) {}
+                    Log.d(TAG, "Screen locked/off: All temporary app unlocks revoked")
+                }
+            }
+        }
+    }
+
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
         AppStateBus.setAccessibilityConnected(true)
         Log.d(TAG, "PriyaAccessibilityService connected")
         announceStatus("অ্যাক্সেসিবিলিটি সার্ভিস সফলভাবে কানেক্ট হয়েছে।")
+
+        try {
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_USER_PRESENT)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenLockReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                registerReceiver(screenLockReceiver, filter)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to register screenLockReceiver", e)
+        }
     }
 
     private fun announceStatus(message: String) {
@@ -50,12 +84,76 @@ class PriyaAccessibilityService : AccessibilityService() {
         }
     }
 
+    private fun isTransientOrKeyboardPackage(pkg: String): Boolean {
+        if (pkg == "com.android.systemui") return true
+        if (pkg.contains("permissioncontroller", ignoreCase = true) ||
+            pkg.contains("packageinstaller", ignoreCase = true) ||
+            pkg.contains("documentsui", ignoreCase = true) ||
+            pkg.contains("photopicker", ignoreCase = true)
+        ) return true
+        if (pkg.contains("inputmethod", ignoreCase = true) ||
+            pkg.contains("keyboard", ignoreCase = true) ||
+            pkg.contains("ime", ignoreCase = true)
+        ) return true
+        return try {
+            val imm = getSystemService(INPUT_METHOD_SERVICE) as? InputMethodManager
+            imm?.enabledInputMethodList?.any { it.packageName == pkg } == true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun isLauncherPackage(pkg: String): Boolean {
+        if (pkg.contains("launcher", ignoreCase = true) ||
+            pkg.contains("home", ignoreCase = true) ||
+            pkg.endsWith(".nexuslauncher") ||
+            pkg == "com.google.android.apps.nexuslauncher" ||
+            pkg == "com.android.launcher3" ||
+            pkg == "com.sec.android.app.launcher" ||
+            pkg == "com.miui.home" ||
+            pkg == "com.huawei.android.launcher" ||
+            pkg == "com.oppo.launcher" ||
+            pkg == "com.bbk.launcher2" ||
+            pkg == "com.oneplus.launcher"
+        ) {
+            return true
+        }
+        return try {
+            val intent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+            }
+            val resolveInfos = packageManager.queryIntentActivities(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            resolveInfos.any { it.activityInfo?.packageName == pkg }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
-        if (pkg == packageName || pkg == "com.android.systemui") return
 
-        AppStateBus.onForegroundAppChanged(pkg)
+        // Ignore transient system components or keyboards so typing/permissions do not trigger re-lock
+        if (isTransientOrKeyboardPackage(pkg)) return
+
+        // If user returns to Home Screen, immediately lock all apps and dismiss any active lock overlay
+        if (isLauncherPackage(pkg)) {
+            AppStateBus.clearAllTemporaryUnlocks()
+            AppStateBus.onForegroundAppChanged(pkg, revokePreviousIfExited = true)
+            try {
+                PriyaAppGraph.get(applicationContext).appLockOverlayManager.dismiss()
+            } catch (_: Exception) {}
+            return
+        }
+
+        // If user opens Priya Assistant itself, revoke previous app's unlock
+        if (pkg == packageName) {
+            AppStateBus.onForegroundAppChanged(pkg, revokePreviousIfExited = true)
+            return
+        }
+
+        // User is opening or switching to this package; revoke previous app's unlock immediately
+        AppStateBus.onForegroundAppChanged(pkg, revokePreviousIfExited = true)
 
         serviceScope.launch {
             val graph = PriyaAppGraph.get(applicationContext)
@@ -121,6 +219,9 @@ class PriyaAccessibilityService : AccessibilityService() {
         if (instance === this) {
             instance = null
         }
+        try {
+            unregisterReceiver(screenLockReceiver)
+        } catch (_: Exception) {}
         AppStateBus.setAccessibilityConnected(false)
         announceStatus("সতর্কতা! অ্যাক্সেসিবিলিটি সার্ভিস বন্ধ হয়ে গেছে।")
         serviceScope.cancel()

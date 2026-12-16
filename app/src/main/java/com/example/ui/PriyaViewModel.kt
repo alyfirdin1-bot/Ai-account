@@ -1077,6 +1077,12 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setAppLockEnabled(enabled: Boolean) { viewModelScope.launch { graph.settingsRepository.setAppLockEnabled(enabled) } }
+    fun setAppLockRelockImmediately(immediately: Boolean) {
+        viewModelScope.launch {
+            graph.settingsRepository.setAppLockRelockImmediately(immediately)
+            _statusBanner.value = if (immediately) "অ্যাপ থেকে বের হলেই প্রতিবার লক সক্রিয় করা হয়েছে।" else "অবিলম্বে লক বন্ধ করা হয়েছে।"
+        }
+    }
     fun updateAppLockPin(pin: String) {
         viewModelScope.launch {
             graph.settingsRepository.setAppLockPin(pin)

@@ -141,6 +141,17 @@ class AppLockOverlayManager(
             gravity = Gravity.CENTER
             setBackgroundColor(Color.parseColor("#F50A0E1B"))
             setPadding(dp(28), dp(48), dp(28), dp(36))
+            isFocusableInTouchMode = true
+            isFocusable = true
+            setOnKeyListener { _, keyCode, keyEvent ->
+                if (keyCode == android.view.KeyEvent.KEYCODE_BACK && keyEvent.action == android.view.KeyEvent.ACTION_UP) {
+                    dismissInternal()
+                    onCancelHome()
+                    true
+                } else {
+                    false
+                }
+            }
         }
 
         val badge = TextView(context).apply {

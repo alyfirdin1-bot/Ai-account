@@ -94,8 +94,9 @@ object AppStateBus {
     // Stores RemoteInput reply actions keyed by CapturedMessage.id
     private val replyActions = ConcurrentHashMap<String, Notification.Action>()
 
-    // Temporarily unlocked packages (packageName -> unlock timestamp)
-    private val unlockedUntil = ConcurrentHashMap<String, Long>()
+    // Temporarily unlocked packages during their active foreground session
+    private val unlockedPackages = ConcurrentHashMap.newKeySet<String>()
+    private val unlockedAtMillis = ConcurrentHashMap<String, Long>()
 
     // Fallback in-app foreground session tracker when PACKAGE_USAGE_STATS is not granted
     private val trackedSessionSeconds = ConcurrentHashMap<String, Long>()
@@ -319,29 +320,45 @@ object AppStateBus {
         _flashlightOn.value = on
     }
 
-    fun markAppTemporarilyUnlocked(packageName: String, durationMs: Long = 180_000L) {
-        unlockedUntil[packageName] = System.currentTimeMillis() + durationMs
+    fun markAppTemporarilyUnlocked(packageName: String, durationMs: Long = 7_200_000L) {
+        unlockedPackages.add(packageName)
+        unlockedAtMillis[packageName] = System.currentTimeMillis()
     }
 
     fun isTemporarilyUnlocked(packageName: String): Boolean {
-        val expiry = unlockedUntil[packageName] ?: return false
-        if (System.currentTimeMillis() > expiry) {
-            unlockedUntil.remove(packageName)
+        if (!unlockedPackages.contains(packageName)) return false
+        val unlockedAt = unlockedAtMillis[packageName] ?: 0L
+        if (System.currentTimeMillis() - unlockedAt > 7_200_000L) {
+            revokeTemporaryUnlock(packageName)
             return false
         }
         return true
     }
 
-    fun clearTemporaryUnlocks() {
-        unlockedUntil.clear()
+    fun revokeTemporaryUnlock(packageName: String) {
+        unlockedPackages.remove(packageName)
+        unlockedAtMillis.remove(packageName)
     }
 
-    fun onForegroundAppChanged(pkg: String) {
+    fun clearTemporaryUnlocks() {
+        unlockedPackages.clear()
+        unlockedAtMillis.clear()
+    }
+
+    fun clearAllTemporaryUnlocks() {
+        clearTemporaryUnlocks()
+    }
+
+    fun onForegroundAppChanged(pkg: String, revokePreviousIfExited: Boolean = true) {
         val now = System.currentTimeMillis()
         val prev = currentForegroundPkg
         if (prev != null && currentForegroundStartMs > 0L) {
             val deltaSec = ((now - currentForegroundStartMs) / 1000L).coerceIn(0L, 3600L)
             trackedSessionSeconds[prev] = (trackedSessionSeconds[prev] ?: 0L) + deltaSec
+        }
+        // If switching from an app to a different package, revoke the previous app's temporary unlock
+        if (revokePreviousIfExited && prev != null && prev != pkg) {
+            revokeTemporaryUnlock(prev)
         }
         currentForegroundPkg = pkg
         currentForegroundStartMs = now
