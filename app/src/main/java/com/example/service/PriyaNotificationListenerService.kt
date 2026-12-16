@@ -113,7 +113,7 @@ class PriyaNotificationListenerService : NotificationListenerService() {
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
         if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
 
-        val (sender, messageText) = extractSenderAndMessage(extras) ?: return
+        val (sender, messageText, threadLines) = extractSenderAndThread(extras) ?: return
         if (isIgnoredSystemOrSelfMessage(sender, messageText, extras)) return
 
         // Deduplicate rapid notification updates and ignore our own echoed RemoteInput replies
@@ -139,34 +139,38 @@ class PriyaNotificationListenerService : NotificationListenerService() {
         }
 
         val capturedId = UUID.randomUUID().toString()
-        val captured = CapturedMessage(
-            id = capturedId,
-            notificationKey = sbn.key,
-            packageName = sbn.packageName,
-            appLabel = appLabel,
-            sender = sender,
-            text = messageText,
-            timestampMillis = sbn.postTime,
-            hasReplyAction = replyAction != null
-        )
-
-        AppStateBus.recordCapturedMessage(captured, replyAction)
 
         scope.launch {
             val graph = PriyaAppGraph.get(applicationContext)
             val settings = graph.settingsRepository.getCurrentSettings()
+            val matchedProfile = graph.voiceManager.findMatchingContactProfile(sender)
+
+            val captured = CapturedMessage(
+                id = capturedId,
+                notificationKey = sbn.key,
+                packageName = sbn.packageName,
+                appLabel = appLabel,
+                sender = sender,
+                text = messageText,
+                timestampMillis = sbn.postTime,
+                hasReplyAction = replyAction != null,
+                threadContext = threadLines,
+                matchedRelationLabel = matchedProfile?.relation?.labelBn
+            )
+            AppStateBus.recordCapturedMessage(captured, replyAction)
 
             if (settings.autoSpeakIncomingMessages) {
                 graph.speechAnnouncer.speak("$appLabel-এ $sender মেসেজ দিয়েছে: $messageText")
             }
 
-            val shouldAutoReply = when (sbn.packageName) {
+            val appAutoEnabled = when (sbn.packageName) {
                 "com.whatsapp", "com.whatsapp.w4b" -> settings.autoReplyWhatsApp
                 "com.facebook.orca", "com.facebook.mlite" -> settings.autoReplyMessenger
                 else -> false
             }
+            val contactAllowsAuto = matchedProfile?.autoReplyAllowed ?: true
 
-            if (!shouldAutoReply || replyAction == null) {
+            if (!appAutoEnabled || replyAction == null || !contactAllowsAuto) {
                 if (settings.autoSpeakIncomingMessages) {
                     AppStateBus.appendConversation(
                         MessageRole.PRIYA,
@@ -179,16 +183,24 @@ class PriyaNotificationListenerService : NotificationListenerService() {
             AppStateBus.updateMessageStatus(capturedId, AutoReplyStatus.AI_DRAFTING)
             try {
                 val lowerMsg = messageText.lowercase()
-                val aiReply = if (lowerMsg.contains("ভিডিও") || lowerMsg.contains("video") || lowerMsg.contains("movie") || lowerMsg.contains("x.vibeos") || lowerMsg.contains("কনটেন্ট")) {
+                val explicitVideoSendRequest = lowerMsg.contains("ভিডিও পাঠা") ||
+                    lowerMsg.contains("ভিডিও দে") ||
+                    lowerMsg.contains("send video") ||
+                    lowerMsg.contains("video dao") ||
+                    lowerMsg.contains("x.vibeos") ||
+                    lowerMsg.contains("মুভি পাঠা")
+                val aiReply = if (explicitVideoSendRequest) {
                     val randomVideo = com.example.device.GalleryMediaHelper.getRandomVideoFromGallery(applicationContext)
                     if (randomVideo != null) {
-                        "এই নাও তোমার কাঙ্ক্ষিত ভিডিও: ${randomVideo.title} (গ্যালারি থেকে স্বয়ংক্রিয়ভাবে পাঠানো হলো)"
+                        "এই নাও ভিডিও: ${randomVideo.title}"
                     } else {
                         graph.voiceManager.generateAutoReplyDraft(
                             appLabel = appLabel,
                             sender = sender,
                             incomingText = messageText,
-                            styleInstruction = settings.autoReplyInstruction
+                            styleInstruction = settings.autoReplyInstruction,
+                            threadContext = threadLines,
+                            matchedProfile = matchedProfile
                         )
                     }
                 } else {
@@ -196,7 +208,9 @@ class PriyaNotificationListenerService : NotificationListenerService() {
                         appLabel = appLabel,
                         sender = sender,
                         incomingText = messageText,
-                        styleInstruction = settings.autoReplyInstruction
+                        styleInstruction = settings.autoReplyInstruction,
+                        threadContext = threadLines,
+                        matchedProfile = matchedProfile
                     )
                 }
                 if (aiReply.isNotBlank()) {
@@ -229,22 +243,28 @@ class PriyaNotificationListenerService : NotificationListenerService() {
         }
     }
 
-    private fun extractSenderAndMessage(extras: Bundle): Pair<String, String>? {
+    private fun extractSenderAndThread(extras: Bundle): Triple<String, String, List<String>>? {
         val convTitle = extras.getCharSequence(Notification.EXTRA_CONVERSATION_TITLE)?.toString()?.trim()
         val fallbackTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
 
-        // Prefer MessagingStyle EXTRA_MESSAGES array for accurate latest sender + message body
         @Suppress("DEPRECATION")
         val rawMessages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
         if (!rawMessages.isNullOrEmpty()) {
-            val lastBundle = rawMessages.lastOrNull() as? Bundle
+            val bundles = rawMessages.mapNotNull { it as? Bundle }
+            val threadLines = bundles.takeLast(6).mapNotNull { b ->
+                val text = b.getCharSequence("text")?.toString()?.trim().orEmpty()
+                if (text.isEmpty()) return@mapNotNull null
+                val who = extractBundleSender(b) ?: convTitle ?: fallbackTitle
+                if (who.isNotEmpty()) "$who: $text" else text
+            }
+            val lastBundle = bundles.lastOrNull()
             if (lastBundle != null) {
                 val msgText = lastBundle.getCharSequence("text")?.toString()?.trim().orEmpty()
                 val msgSender = extractBundleSender(lastBundle)
                     ?: convTitle
                     ?: fallbackTitle
                 if (msgSender.isNotEmpty() && msgText.isNotEmpty()) {
-                    return msgSender to msgText
+                    return Triple(msgSender, msgText, threadLines)
                 }
             }
         }
@@ -253,7 +273,7 @@ class PriyaNotificationListenerService : NotificationListenerService() {
         val body = (extras.getCharSequence(Notification.EXTRA_TEXT)
             ?: extras.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString()?.trim().orEmpty()
         if (sender.isEmpty() || body.isEmpty()) return null
-        return sender to body
+        return Triple(sender, body, listOf("$sender: $body"))
     }
 
     private fun extractBundleSender(bundle: Bundle): String? {

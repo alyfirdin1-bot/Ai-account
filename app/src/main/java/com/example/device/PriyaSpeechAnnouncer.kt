@@ -111,18 +111,22 @@ class PriyaSpeechAnnouncer(private val context: Context) {
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
                 requestDuckAudioFocus()
+                AppStateBus.setTtsSpeaking(true)
             }
 
             override fun onDone(utteranceId: String?) {
+                AppStateBus.setTtsSpeaking(false)
                 abandonAudioFocus()
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
+                AppStateBus.setTtsSpeaking(false)
                 abandonAudioFocus()
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
+                AppStateBus.setTtsSpeaking(false)
                 abandonAudioFocus()
             }
         })

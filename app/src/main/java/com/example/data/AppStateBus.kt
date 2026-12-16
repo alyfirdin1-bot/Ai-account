@@ -16,6 +16,12 @@ object AppStateBus {
     private val _liveState = MutableStateFlow<LiveVoiceState>(LiveVoiceState.Idle)
     val liveState: StateFlow<LiveVoiceState> = _liveState.asStateFlow()
 
+    private val _priyaSpeechLevel = MutableStateFlow(0f)
+    val priyaSpeechLevel: StateFlow<Float> = _priyaSpeechLevel.asStateFlow()
+
+    private val _isTtsSpeaking = MutableStateFlow(false)
+    val isTtsSpeaking: StateFlow<Boolean> = _isTtsSpeaking.asStateFlow()
+
     private val _activeSquadSpeaker = MutableStateFlow<AiSquadAgent?>(null)
     val activeSquadSpeaker: StateFlow<AiSquadAgent?> = _activeSquadSpeaker.asStateFlow()
 
@@ -89,6 +95,17 @@ object AppStateBus {
 
     fun updateLiveState(state: LiveVoiceState) {
         _liveState.value = state
+        if (state !is LiveVoiceState.Speaking) {
+            _priyaSpeechLevel.value = 0f
+        }
+    }
+
+    fun setPriyaSpeechLevel(level: Float) {
+        _priyaSpeechLevel.value = level.coerceIn(0f, 1f)
+    }
+
+    fun setTtsSpeaking(speaking: Boolean) {
+        _isTtsSpeaking.value = speaking
     }
 
     fun setWakeWordServiceRunning(running: Boolean) {

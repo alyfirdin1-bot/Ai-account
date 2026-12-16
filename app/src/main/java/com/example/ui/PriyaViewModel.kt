@@ -23,6 +23,7 @@ import com.example.data.AssistantSettings
 import com.example.data.AssistantVoice
 import com.example.data.AutoReplyStatus
 import com.example.data.CapturedMessage
+import com.example.data.ContactReplyProfile
 import com.example.data.ConversationEntry
 import com.example.data.DocumentScanResult
 import com.example.data.FinanceTransaction
@@ -103,6 +104,9 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     val squadTasks: StateFlow<List<AiSquadTaskItem>> = graph.settingsRepository.squadTasksFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val contactProfiles: StateFlow<List<ContactReplyProfile>> = graph.settingsRepository.contactProfilesFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
     private val _squadBusyState = MutableStateFlow<Map<String, Boolean>>(emptyMap())
@@ -864,12 +868,37 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setUserReplyStyleProfile(sampleText: String, strictGuard: Boolean) {
+        viewModelScope.launch {
+            graph.settingsRepository.setUserReplyStyleProfile(sampleText, strictGuard)
+            _statusBanner.value = "আপনার কথা বলার নিজস্ব ধরন ও সুরক্ষা গার্ড সেভ হয়েছে।"
+        }
+    }
+
+    fun upsertContactProfile(profile: ContactReplyProfile) {
+        viewModelScope.launch {
+            graph.settingsRepository.upsertContactProfile(profile)
+            _statusBanner.value = "${profile.contactNameOrKeyword}-এর সাথে কথা বলার ধরন সেভ হয়েছে।"
+        }
+    }
+
+    fun deleteContactProfile(id: String) {
+        viewModelScope.launch {
+            graph.settingsRepository.deleteContactProfile(id)
+            _statusBanner.value = "কন্টাক্ট প্রোফাইল মুছে ফেলা হয়েছে।"
+        }
+    }
+
     fun sendAiDraftedReply(message: CapturedMessage) {
         viewModelScope.launch(Dispatchers.IO) {
             AppStateBus.updateMessageStatus(message.id, AutoReplyStatus.AI_DRAFTING)
             try {
                 val draft = graph.voiceManager.generateAutoReplyDraft(
-                    message.appLabel, message.sender, message.text, settings.value.autoReplyInstruction
+                    appLabel = message.appLabel,
+                    sender = message.sender,
+                    incomingText = message.text,
+                    styleInstruction = settings.value.autoReplyInstruction,
+                    threadContext = message.threadContext
                 )
                 if (draft.isNotBlank()) {
                     _statusBanner.value = graph.deviceController.sendNotificationReplyById(message.id, draft, false)

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -44,9 +45,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Stop
@@ -92,16 +95,19 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
 import com.example.R
 import com.example.data.AiSquadAgent
+import com.example.data.AppStateBus
 import com.example.data.AssistantSettings
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.ConversationEntry
 import com.example.data.LiveVoiceState
 import com.example.data.MessageRole
 import com.example.data.PriyaBehaviorMode
 import com.example.data.VoiceGateStatus
 import com.example.device.PriyaSpeechAnnouncer
-import com.example.ui.components.PriyaAnimeAvatarView
+import com.example.ui.components.PriyaFullBodyCharacterStage
 import com.example.ui.components.PriyaLiveCameraPreview
 import com.example.ui.theme.MidnightCard
 import com.example.ui.theme.MidnightOutline
@@ -147,6 +153,7 @@ fun VoiceScreen(
     var useFrontCamera by remember { mutableStateOf(false) }
     var latestCameraFrame by remember { mutableStateOf<Bitmap?>(null) }
     var showCustomBehaviorDialog by remember { mutableStateOf(false) }
+    var showFullBodyPreviewDialog by remember { mutableStateOf(false) }
     var customBehaviorInput by remember(settings.customBehaviorPrompt) {
         mutableStateOf(settings.customBehaviorPrompt)
     }
@@ -155,6 +162,8 @@ fun VoiceScreen(
     val context = LocalContext.current
     val speechAnnouncer = remember { PriyaSpeechAnnouncer(context) }
     var lastSpokenId by remember { mutableStateOf<String?>(null) }
+    val priyaSpeechLevel by AppStateBus.priyaSpeechLevel.collectAsStateWithLifecycle()
+    val isTtsSpeaking by AppStateBus.isTtsSpeaking.collectAsStateWithLifecycle()
 
     val galleryPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -245,6 +254,62 @@ fun VoiceScreen(
                 }
             }
         )
+    }
+
+    if (showFullBodyPreviewDialog) {
+        Dialog(onDismissRequest = { showFullBodyPreviewDialog = false }) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MidnightCard,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, PriyaTeal.copy(alpha = 0.5f), RoundedCornerShape(24.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text(
+                                text = "প্রিয়া AI",
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                            Text(
+                                text = settings.behaviorMode.shortBadgeBn,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = PriyaTeal
+                            )
+                        }
+                        IconButton(onClick = { showFullBodyPreviewDialog = false }) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "বন্ধ করুন",
+                                tint = TextPrimary
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    PriyaFullBodyCharacterStage(
+                        liveState = liveState,
+                        behaviorMode = settings.behaviorMode,
+                        speechLevel = priyaSpeechLevel,
+                        isTtsSpeaking = isTtsSpeaking,
+                        onClick = { showFullBodyPreviewDialog = false },
+                        showExpressionTag = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(460.dp)
+                    )
+                }
+            }
+        }
     }
 
     val quickCommands = remember {
@@ -405,11 +470,14 @@ fun VoiceScreen(
                 LiveVoiceHeroCard(
                     settings = settings,
                     liveState = liveState,
+                    speechLevel = priyaSpeechLevel,
+                    isTtsSpeaking = isTtsSpeaking,
                     voiceGateStatus = voiceGateStatus,
                     hasMicPermission = hasMicPermission,
                     onOrbClick = {
                         if (!hasMicPermission) onRequestMicPermission() else onToggleLiveVoice()
-                    }
+                    },
+                    onFullBodyClick = { showFullBodyPreviewDialog = true }
                 )
             }
 
@@ -685,11 +753,15 @@ private fun CompactLiveVoiceBar(
 private fun LiveVoiceHeroCard(
     settings: AssistantSettings,
     liveState: LiveVoiceState,
+    speechLevel: Float,
+    isTtsSpeaking: Boolean,
     voiceGateStatus: VoiceGateStatus,
     hasMicPermission: Boolean,
-    onOrbClick: () -> Unit
+    onOrbClick: () -> Unit,
+    onFullBodyClick: () -> Unit
 ) {
-    val isLive = liveState !is LiveVoiceState.Idle && liveState !is LiveVoiceState.Error
+    val isSpeakingActive = (liveState is LiveVoiceState.Speaking) || isTtsSpeaking || (speechLevel > 0.05f)
+    val isLive = (liveState !is LiveVoiceState.Idle && liveState !is LiveVoiceState.Error) || isTtsSpeaking
     val infiniteTransition = rememberInfiniteTransition(label = "orb_pulse")
     val pulseScale by infiniteTransition.animateFloat(
         initialValue = 0.92f,
@@ -701,30 +773,32 @@ private fun LiveVoiceHeroCard(
         label = "pulse_scale"
     )
 
-    val statusTitle = when (liveState) {
-        LiveVoiceState.Idle -> if (hasMicPermission) "কথা বলতে ট্যাপ করুন" else "মাইক্রোফোন পারমিশন দিন"
-        LiveVoiceState.Connecting -> "Gemini Live কানেক্ট হচ্ছে..."
-        LiveVoiceState.Listening -> "প্রিয়া শুনছে... বলুন"
-        LiveVoiceState.Speaking -> "প্রিয়া উত্তর দিচ্ছে (কথা বললে থামবে)"
-        is LiveVoiceState.ProcessingTool -> "কাজ চলছে: ${liveState.toolLabelBn}"
-        is LiveVoiceState.Error -> liveState.message
+    val statusTitle = when {
+        isTtsSpeaking && liveState !is LiveVoiceState.Speaking -> "প্রিয়া মুখে উত্তর বলছে..."
+        liveState is LiveVoiceState.Idle -> if (hasMicPermission) "কথা বলতে ট্যাপ করুন" else "মাইক্রোফোন পারমিশন দিন"
+        liveState is LiveVoiceState.Connecting -> "Gemini Live কানেক্ট হচ্ছে..."
+        liveState is LiveVoiceState.Listening -> "প্রিয়া শুনছে... বলুন"
+        liveState is LiveVoiceState.Speaking -> "প্রিয়া উত্তর দিচ্ছে (কথা বললে থামবে)"
+        liveState is LiveVoiceState.ProcessingTool -> "কাজ চলছে: ${liveState.toolLabelBn}"
+        liveState is LiveVoiceState.Error -> liveState.message
+        else -> "কথা বলতে ট্যাপ করুন"
     }
 
-    val accentColor = when (liveState) {
-        LiveVoiceState.Speaking -> PriyaAmber
-        LiveVoiceState.Listening -> PriyaTeal
-        LiveVoiceState.Connecting -> PriyaSky
-        is LiveVoiceState.ProcessingTool -> PriyaSky
-        is LiveVoiceState.Error -> PriyaRose
-        LiveVoiceState.Idle -> PriyaTeal
+    val accentColor = when {
+        isSpeakingActive -> PriyaAmber
+        liveState is LiveVoiceState.Listening -> PriyaTeal
+        liveState is LiveVoiceState.Connecting -> PriyaSky
+        liveState is LiveVoiceState.ProcessingTool -> PriyaSky
+        liveState is LiveVoiceState.Error -> PriyaRose
+        else -> PriyaTeal
     }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(190.dp)
+            .height(235.dp)
             .clip(RoundedCornerShape(24.dp))
-            .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
+            .border(1.dp, accentColor.copy(alpha = 0.38f), RoundedCornerShape(24.dp))
     ) {
         Image(
             painter = painterResource(id = R.drawable.img_priya_hero_orb_1796737999697),
@@ -736,86 +810,137 @@ private fun LiveVoiceHeroCard(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
-                    Brush.verticalGradient(
+                    Brush.horizontalGradient(
                         colors = listOf(
-                            MidnightVoid.copy(alpha = 0.35f),
-                            MidnightVoid.copy(alpha = 0.85f)
+                            MidnightVoid.copy(alpha = 0.55f),
+                            MidnightVoid.copy(alpha = 0.88f)
                         )
                     )
                 )
         )
 
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
+                .padding(10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
+            // Left: Full-Body Animated Priya Portrait (lip-sync, blinking, mood blush, uncropped)
+            PriyaFullBodyCharacterStage(
+                liveState = liveState,
+                behaviorMode = settings.behaviorMode,
+                speechLevel = speechLevel,
+                isTtsSpeaking = isTtsSpeaking,
+                onClick = onFullBodyClick,
                 modifier = Modifier
-                    .size(106.dp)
-                    .clickable { onOrbClick() }
-                    .testTag("live_mic_button")
+                    .width(152.dp)
+                    .fillMaxHeight()
+            )
+
+            // Right: Live Voice Pulse Control & Status
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val baseR = size.minDimension / 2.2f
-                    drawCircle(
-                        color = accentColor.copy(alpha = if (isLive) 0.35f else 0.18f),
-                        radius = baseR * pulseScale,
-                        style = Stroke(width = 3.dp.toPx())
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = accentColor.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = "প্রিয়া • ${settings.behaviorMode.shortBadgeBn}",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                     )
-                    if (isLive) {
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(76.dp)
+                        .clickable { onOrbClick() }
+                        .testTag("live_mic_button")
+                ) {
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val baseR = size.minDimension / 2.3f
                         drawCircle(
-                            color = PriyaAmber.copy(alpha = 0.25f),
-                            radius = baseR * (pulseScale + 0.14f),
-                            style = Stroke(width = 2.dp.toPx())
+                            color = accentColor.copy(alpha = if (isLive) 0.42f else 0.22f),
+                            radius = baseR * pulseScale,
+                            style = Stroke(width = 3.dp.toPx())
                         )
+                        if (isLive) {
+                            drawCircle(
+                                color = PriyaAmber.copy(alpha = 0.28f),
+                                radius = baseR * (pulseScale + 0.14f),
+                                style = Stroke(width = 2.dp.toPx())
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = if (isLive) PriyaRose else PriyaTeal,
+                        shadowElevation = 8.dp,
+                        modifier = Modifier.size(56.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = when {
+                                    !hasMicPermission -> Icons.Filled.MicOff
+                                    isLive -> Icons.Filled.Stop
+                                    else -> Icons.Filled.Mic
+                                },
+                                contentDescription = if (isLive) "লাইভ সেশন থামান" else "লাইভ ভয়েস শুরু করুন",
+                                tint = MidnightVoid,
+                                modifier = Modifier.size(26.dp)
+                            )
+                        }
                     }
                 }
 
-                PriyaAnimeAvatarView(
-                    liveState = liveState,
-                    size = 90.dp,
-                    showMicBadge = true,
-                    hasMicPermission = hasMicPermission
-                )
-            }
+                Spacer(modifier = Modifier.height(8.dp))
 
-            Spacer(modifier = Modifier.height(8.dp))
-
-            Text(
-                text = statusTitle,
-                style = if (liveState is LiveVoiceState.Error) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium,
-                color = if (liveState is LiveVoiceState.Error) PriyaRose else TextPrimary,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-
-            AnimatedVisibility(visible = isLive) {
-                val hasProfile = settings.ownerVoiceprint != null
-                val lockActive = settings.ownerVoiceLockEnabled || hasProfile
-                val enrolledRating = settings.ownerVoiceprint?.benchmarkRatingPercent ?: settings.voiceMatchThresholdPercent
-                val (gateText, gateColor) = when {
-                    lockActive && voiceGateStatus.isOwnerMatched ->
-                        "✓ কণ্ঠ মিলেছে (${voiceGateStatus.similarityPercent}%)" to PriyaEmerald
-                    lockActive && voiceGateStatus.similarityPercent in 1 until enrolledRating ->
-                        "⊘ কণ্ঠ ${voiceGateStatus.similarityPercent}% ($enrolledRating%-এর নিচে)" to PriyaRose
-                    voiceGateStatus.isNoiseBlocked ->
-                        "⊘ ব্যাকগ্রাউন্ড নয়েজ ফিল্টার হয়েছে" to PriyaAmber
-                    lockActive ->
-                        "ভয়েস লক চালু ($enrolledRating%+)" to PriyaTeal
-                    else ->
-                        "Barge-in সক্রিয় • যেকোনো সময় কথা বলুন" to PriyaTeal
-                }
                 Text(
-                    text = gateText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = gateColor,
-                    modifier = Modifier.padding(top = 2.dp)
+                    text = statusTitle,
+                    style = if (liveState is LiveVoiceState.Error) MaterialTheme.typography.bodySmall else MaterialTheme.typography.titleSmall,
+                    color = if (liveState is LiveVoiceState.Error) PriyaRose else TextPrimary,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
                 )
+
+                AnimatedVisibility(visible = isLive) {
+                    val hasProfile = settings.ownerVoiceprint != null
+                    val lockActive = settings.ownerVoiceLockEnabled || hasProfile
+                    val enrolledRating = settings.ownerVoiceprint?.benchmarkRatingPercent ?: settings.voiceMatchThresholdPercent
+                    val (gateText, gateColor) = when {
+                        lockActive && voiceGateStatus.isOwnerMatched ->
+                            "✓ কণ্ঠ মিলেছে (${voiceGateStatus.similarityPercent}%)" to PriyaEmerald
+                        lockActive && voiceGateStatus.similarityPercent in 1 until enrolledRating ->
+                            "⊘ কণ্ঠ ${voiceGateStatus.similarityPercent}% ($enrolledRating%-এর নিচে)" to PriyaRose
+                        voiceGateStatus.isNoiseBlocked ->
+                            "⊘ ব্যাকগ্রাউন্ড নয়েজ ফিল্টার হয়েছে" to PriyaAmber
+                        lockActive ->
+                            "ভয়েস লক চালু ($enrolledRating%+)" to PriyaTeal
+                        else ->
+                            "Barge-in সক্রিয় • কথা বলুন" to PriyaTeal
+                    }
+                    Text(
+                        text = gateText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = gateColor,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(top = 3.dp)
+                    )
+                }
             }
         }
     }

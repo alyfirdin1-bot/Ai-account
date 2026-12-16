@@ -65,6 +65,9 @@ class AssistantSettingsRepository(private val context: Context) {
         val AI_SQUAD_TASKS_JSON = stringPreferencesKey("ai_squad_tasks_json")
         val BEHAVIOR_MODE = stringPreferencesKey("behavior_mode")
         val CUSTOM_BEHAVIOR_PROMPT = stringPreferencesKey("custom_behavior_prompt")
+        val USER_STYLE_SAMPLE_TEXT = stringPreferencesKey("user_style_sample_text")
+        val STRICT_REPLY_GUARD = booleanPreferencesKey("strict_reply_guard")
+        val CONTACT_PROFILES_JSON = stringPreferencesKey("contact_profiles_json")
     }
 
     val settingsFlow: Flow<AssistantSettings> = context.assistantDataStore.data.map { prefs ->
@@ -99,8 +102,14 @@ class AssistantSettingsRepository(private val context: Context) {
             antiNoiseStrictMode = prefs[Keys.ANTI_NOISE_STRICT_MODE] ?: true,
             ownerVoiceprint = parseVoiceprint(prefs[Keys.OWNER_VOICEPRINT_JSON]),
             behaviorMode = PriyaBehaviorMode.fromId(prefs[Keys.BEHAVIOR_MODE] ?: PriyaBehaviorMode.WIFE.id),
-            customBehaviorPrompt = prefs[Keys.CUSTOM_BEHAVIOR_PROMPT] ?: ""
+            customBehaviorPrompt = prefs[Keys.CUSTOM_BEHAVIOR_PROMPT] ?: "",
+            userStyleSampleText = prefs[Keys.USER_STYLE_SAMPLE_TEXT] ?: "",
+            strictNoHallucinationGuard = prefs[Keys.STRICT_REPLY_GUARD] ?: true
         )
+    }
+
+    val contactProfilesFlow: Flow<List<ContactReplyProfile>> = context.assistantDataStore.data.map { prefs ->
+        parseContactProfiles(prefs[Keys.CONTACT_PROFILES_JSON])
     }
 
     val memoriesFlow: Flow<List<MemoryItem>> = context.assistantDataStore.data.map { prefs ->
@@ -144,6 +153,7 @@ class AssistantSettingsRepository(private val context: Context) {
     suspend fun getCurrentSmartRules(): List<SmartRule> = smartRulesFlow.first()
     suspend fun getCurrentUsageLimits(): List<AppUsageLimit> = usageLimitsFlow.first()
     suspend fun getCurrentSquadTasks(): List<AiSquadTaskItem> = squadTasksFlow.first()
+    suspend fun getCurrentContactProfiles(): List<ContactReplyProfile> = contactProfilesFlow.first()
 
     suspend fun addSquadTask(task: AiSquadTaskItem) {
         context.assistantDataStore.edit { prefs ->
@@ -205,6 +215,34 @@ class AssistantSettingsRepository(private val context: Context) {
 
     suspend fun setAutoReplyInstruction(instruction: String) {
         context.assistantDataStore.edit { it[Keys.AUTO_REPLY_INSTRUCTION] = instruction.trim() }
+    }
+
+    suspend fun setUserReplyStyleProfile(sampleText: String, strictGuard: Boolean) {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.USER_STYLE_SAMPLE_TEXT] = sampleText.trim()
+            prefs[Keys.STRICT_REPLY_GUARD] = strictGuard
+        }
+    }
+
+    suspend fun upsertContactProfile(profile: ContactReplyProfile) {
+        val cleanName = profile.contactNameOrKeyword.trim()
+        if (cleanName.isEmpty()) return
+        context.assistantDataStore.edit { prefs ->
+            val current = parseContactProfiles(prefs[Keys.CONTACT_PROFILES_JSON])
+                .filterNot {
+                    it.id == profile.id ||
+                        it.contactNameOrKeyword.equals(cleanName, ignoreCase = true)
+                }
+            val updated = (listOf(profile.copy(contactNameOrKeyword = cleanName)) + current).take(50)
+            prefs[Keys.CONTACT_PROFILES_JSON] = serializeContactProfiles(updated)
+        }
+    }
+
+    suspend fun deleteContactProfile(id: String) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = parseContactProfiles(prefs[Keys.CONTACT_PROFILES_JSON]).filterNot { it.id == id }
+            prefs[Keys.CONTACT_PROFILES_JSON] = serializeContactProfiles(updated)
+        }
     }
 
     suspend fun setAppLockEnabled(enabled: Boolean) {
@@ -750,6 +788,39 @@ class AssistantSettingsRepository(private val context: Context) {
                 put("timestampMillis", t.timestampMillis)
                 put("isDelivered", t.isDelivered)
                 put("category", t.category)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun parseContactProfiles(raw: String?): List<ContactReplyProfile> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                ContactReplyProfile(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
+                    contactNameOrKeyword = obj.getString("contactNameOrKeyword"),
+                    relation = ContactRelationType.fromId(obj.optString("relation", "acquaintance")),
+                    customToneNote = obj.optString("customToneNote", ""),
+                    sampleUserPhrases = obj.optString("sampleUserPhrases", ""),
+                    autoReplyAllowed = obj.optBoolean("autoReplyAllowed", true)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeContactProfiles(items: List<ContactReplyProfile>): String {
+        val arr = JSONArray()
+        items.forEach { p ->
+            arr.put(JSONObject().apply {
+                put("id", p.id)
+                put("contactNameOrKeyword", p.contactNameOrKeyword)
+                put("relation", p.relation.id)
+                put("customToneNote", p.customToneNote)
+                put("sampleUserPhrases", p.sampleUserPhrases)
+                put("autoReplyAllowed", p.autoReplyAllowed)
             })
         }
         return arr.toString()

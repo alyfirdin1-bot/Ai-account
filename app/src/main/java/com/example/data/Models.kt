@@ -110,6 +110,58 @@ enum class AutoReplyStatus {
     FAILED
 }
 
+enum class ContactRelationType(
+    val id: String,
+    val labelBn: String,
+    val pronounHintBn: String,
+    val defaultToneRuleBn: String
+) {
+    FAMILY(
+        id = "family",
+        labelBn = "পরিবার (মা/বাবা/আত্মীয়)",
+        pronounHintBn = "শ্রদ্ধা ও ভালোবাসা (তুমি/আপনি)",
+        defaultToneRuleBn = "পরিবারের আপনজনের সাথে যেমন শ্রদ্ধা, ভালোবাসা ও সহজ ভাষায় কথা বলে ঠিক তেমন উত্তর দাও।"
+    ),
+    SPOUSE_PARTNER(
+        id = "partner",
+        labelBn = "জীবনসঙ্গী / বিশেষ মানুষ",
+        pronounHintBn = "ভালোবাসা ও যত্ন (তুমি)",
+        defaultToneRuleBn = "সবচেয়ে কাছের ভালোবাসার মানুষের মতো যত্নশীল, মিষ্টি ও আন্তরিক ভাষায় উত্তর দাও।"
+    ),
+    CLOSE_FRIEND(
+        id = "friend",
+        labelBn = "কাছের বন্ধু",
+        pronounHintBn = "সহজ ও ফ্রি (তুই/তুমি)",
+        defaultToneRuleBn = "কাছের বন্ধুর মতো একদম ফ্রি, সহজ ও স্বাভাবিক আড্ডার ভাষায় উত্তর দাও।"
+    ),
+    BOSS_WORK(
+        id = "work",
+        labelBn = "বস / অফিস / ক্লায়েন্ট",
+        pronounHintBn = "ভদ্র ও পেশাদার (আপনি)",
+        defaultToneRuleBn = "অত্যন্ত ভদ্র, প্রফেশনাল ও সম্মানজনক ভাষায় 'আপনি' সম্বোধনে সংক্ষিপ্ত উত্তর দাও।"
+    ),
+    ACQUAINTANCE(
+        id = "acquaintance",
+        labelBn = "সাধারণ পরিচিত",
+        pronounHintBn = "ভদ্র ও মার্জিত (আপনি/তুমি)",
+        defaultToneRuleBn = "ভদ্র, স্বাভাবিক ও সংক্ষিপ্ত উত্তর দাও।"
+    );
+
+    companion object {
+        fun fromId(id: String): ContactRelationType =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: ACQUAINTANCE
+    }
+}
+
+data class ContactReplyProfile(
+    val id: String,
+    val contactNameOrKeyword: String,
+    val relation: ContactRelationType = ContactRelationType.ACQUAINTANCE,
+    val customToneNote: String = "",
+    val sampleUserPhrases: String = "",
+    val autoReplyAllowed: Boolean = true
+)
+
 data class CapturedMessage(
     val id: String,
     val notificationKey: String,
@@ -120,7 +172,9 @@ data class CapturedMessage(
     val timestampMillis: Long,
     val hasReplyAction: Boolean,
     val status: AutoReplyStatus = AutoReplyStatus.RECEIVED,
-    val replyText: String? = null
+    val replyText: String? = null,
+    val threadContext: List<String> = emptyList(),
+    val matchedRelationLabel: String? = null
 )
 
 data class InstalledAppInfo(
@@ -304,5 +358,7 @@ data class AssistantSettings(
     val antiNoiseStrictMode: Boolean = true,
     val ownerVoiceprint: OwnerVoiceprintProfile? = null,
     val behaviorMode: PriyaBehaviorMode = PriyaBehaviorMode.WIFE,
-    val customBehaviorPrompt: String = ""
+    val customBehaviorPrompt: String = "",
+    val userStyleSampleText: String = "",
+    val strictNoHallucinationGuard: Boolean = true
 )

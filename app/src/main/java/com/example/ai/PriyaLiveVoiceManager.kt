@@ -20,6 +20,7 @@ import com.example.data.AppStateBus
 import com.example.data.AssistantSettings
 import com.example.data.AssistantSettingsRepository
 import com.example.data.AssistantVoice
+import com.example.data.ContactReplyProfile
 import com.example.data.LiveVoiceState
 import com.example.data.MessageRole
 import com.example.data.PriyaBehaviorMode
@@ -184,7 +185,7 @@ class PriyaLiveVoiceManager(
                   • অ্যাপ খোলা/বন্ধ: open_app, close_or_exit_app।
                   • সার্চ/UI এজেন্ট: search_anywhere -> inspect_interactive_ui দিয়ে @(x%,y%) দেখে click_text বা tap_screen_coordinates, type_text_on_screen।
                   • স্ক্রিন পড়া/অনুবাদ/অ্যাকশন: read_screen_content, translate_screen_to_bengali, accessibility_action।
-                  • কল/মেসেজ: make_call, answer_incoming_call, reject_or_end_call, send_message, read_recent_messages।
+                  • কল/মেসেজ ও রিপ্লাই স্টাইল: make_call, answer_incoming_call, reject_or_end_call, send_message, read_recent_messages, save_contact_reply_style।
                   • ডিভাইস/রুটিন/সুরক্ষা: toggle_flashlight, control_connectivity, control_media_or_volume, set_alarm_or_timer, run_routine_macro, lock_app, control_anti_theft, trigger_sos_emergency, manage_focus_or_wellbeing।
                   • হিসাব/নোট/মেমোরি/অন্যান্য: get_finance_summary, add_finance_entry, save_memory, recall_memories, delete_memory, save_voice_note, list_voice_notes, create_reminder, list_reminders, translate_interpreter, generate_ai_image।
                 - টুল শেষে সংক্ষেপে বাংলায় জানাও কী করা হয়েছে। সাধারণ প্রশ্নে সরাসরি দ্রুত উত্তর দাও।$memorySection
@@ -591,9 +592,18 @@ class PriyaLiveVoiceManager(
                                 if (audioTrack.playState != AudioTrack.PLAYSTATE_PLAYING) {
                                     runCatching { audioTrack.play() }
                                 }
-                                audioTrack.write(cmd.pcm, 0, cmd.pcm.size)
+                                val sliceBytes = 1920 // ~40ms @ 24kHz PCM16 mono
+                                var offset = 0
+                                while (offset < cmd.pcm.size) {
+                                    val len = minOf(sliceBytes, cmd.pcm.size - offset)
+                                    val rms = computePcmRmsRange(cmd.pcm, offset, len)
+                                    AppStateBus.setPriyaSpeechLevel((rms / 4200f).coerceIn(0f, 1f))
+                                    audioTrack.write(cmd.pcm, offset, len)
+                                    offset += len
+                                }
                             }
                             PlaybackCommand.Flush -> {
+                                AppStateBus.setPriyaSpeechLevel(0f)
                                 runCatching {
                                     audioTrack.pause()
                                     audioTrack.flush()
@@ -662,6 +672,7 @@ class PriyaLiveVoiceManager(
                                 }
 
                                 if (msg.turnComplete) {
+                                    AppStateBus.setPriyaSpeechLevel(0f)
                                     AppStateBus.updateLiveState(LiveVoiceState.Listening)
                                 }
                             }
@@ -833,22 +844,27 @@ class PriyaLiveVoiceManager(
                 audioTrack.flush()
                 audioTrack.release()
             }
+            AppStateBus.setPriyaSpeechLevel(0f)
             AppStateBus.updateLiveState(LiveVoiceState.Idle)
         }
     }
 
-    private fun computePcmRms(pcm16Bytes: ByteArray, byteCount: Int): Float {
+    private fun computePcmRmsRange(pcm16Bytes: ByteArray, offset: Int, byteCount: Int): Float {
         val sampleCount = byteCount / 2
         if (sampleCount <= 0) return 0f
         var sumSq = 0.0
         for (i in 0 until sampleCount) {
-            val lo = pcm16Bytes[i * 2].toInt() and 0xFF
-            val hi = pcm16Bytes[i * 2 + 1].toInt()
+            val idx = offset + i * 2
+            val lo = pcm16Bytes[idx].toInt() and 0xFF
+            val hi = pcm16Bytes[idx + 1].toInt()
             val s = ((hi shl 8) or lo).toShort().toDouble()
             sumSq += s * s
         }
         return sqrt(sumSq / sampleCount).toFloat()
     }
+
+    private fun computePcmRms(pcm16Bytes: ByteArray, byteCount: Int): Float =
+        computePcmRmsRange(pcm16Bytes, 0, byteCount)
 
     fun stopSession() = stopLiveVoiceSession()
 
@@ -1203,23 +1219,104 @@ class PriyaLiveVoiceManager(
         }
     }
 
+    suspend fun findMatchingContactProfile(sender: String): ContactReplyProfile? {
+        val profiles = runCatching { settingsRepository.getCurrentContactProfiles() }.getOrDefault(emptyList())
+        val cleanSender = sender.trim().lowercase()
+        if (cleanSender.isEmpty()) return null
+        return profiles.firstOrNull { p ->
+            val key = p.contactNameOrKeyword.trim().lowercase()
+            key.isNotEmpty() && (cleanSender == key || cleanSender.contains(key) || key.contains(cleanSender))
+        }
+    }
+
     suspend fun generateAutoReplyDraft(
         appLabel: String,
         sender: String,
         incomingText: String,
-        styleInstruction: String
+        styleInstruction: String,
+        threadContext: List<String> = emptyList(),
+        matchedProfile: ContactReplyProfile? = null
     ): String {
+        val latestSettings = runCatching { settingsRepository.getCurrentSettings() }.getOrDefault(cachedSettings)
+        val memories = runCatching { settingsRepository.getCurrentMemories().map { it.fact } }.getOrDefault(emptyList())
+        val resolvedProfile = matchedProfile ?: findMatchingContactProfile(sender)
+
+        // Also gather prior messages & sent replies from this exact sender for conversation continuity
+        val recentWithSender = AppStateBus.capturedMessages.value
+            .filter { it.sender.equals(sender, ignoreCase = true) }
+            .take(5)
+            .reversed()
+            .flatMap { msg ->
+                buildList {
+                    add("${msg.sender}: ${msg.text}")
+                    if (!msg.replyText.isNullOrBlank()) {
+                        add("আমি (আগে রিপ্লাই দিয়েছিলাম): ${msg.replyText}")
+                    }
+                }
+            }
+
+        val combinedThread = (threadContext + recentWithSender).distinct().takeLast(8)
+        val threadBlock = if (combinedThread.isEmpty()) {
+            "আগের কোনো থ্রেড নেই।"
+        } else {
+            combinedThread.joinToString("\n")
+        }
+
+        val relationBlock = if (resolvedProfile != null) {
+            """
+            • এই প্রেরক ($sender) সম্পর্কে জানা তথ্য: সম্পর্ক = ${resolvedProfile.relation.labelBn} (${resolvedProfile.relation.pronounHintBn})
+            • সম্পর্কের নিয়ম: ${resolvedProfile.relation.defaultToneRuleBn}
+            • এই ব্যক্তির সাথে আপনার ব্যক্তিগত কথা বলার ধরন: ${resolvedProfile.customToneNote.ifBlank { "স্বাভাবিক ও প্রাকৃতিক" }}
+            • এই ব্যক্তিকে আপনি সাধারণত যেমন লেখেন (উদাহরণ): ${resolvedProfile.sampleUserPhrases.ifBlank { "নির্দিষ্ট উদাহরণ নেই" }}
+            """.trimIndent()
+        } else {
+            """
+            • প্রেরক ($sender)-এর জন্য আলাদা সেভ করা প্রোফাইল নেই — প্রেরকের নাম ('মা', 'আব্বু', 'বস', 'স্যার', 'ভাই', 'দোস্ত' ইত্যাদি) এবং আগের কথোপকথনের ভাষা/ধরন (আপনি/তুমি/তুই, বাংলা নাকি Banglish) ভালোভাবে যাচাই করে সম্পর্ক ও ভদ্রতা অনুযায়ী উত্তর তৈরি করো।
+            """.trimIndent()
+        }
+
+        val userStyleDna = latestSettings.userStyleSampleText.trim().ifBlank {
+            styleInstruction
+        }
+        val memoryHints = memories.take(8).joinToString(" | ").ifBlank { "নেই" }
+        val strictGuardRule = if (latestSettings.strictNoHallucinationGuard) {
+            """
+            কঠোর ভুল-প্রতিরোধ নিয়ম (NO WEIRD/HALLUCINATED REPLY):
+            ১. তুমি ইউজারের নিজস্ব ছায়াসঙ্গী—ইউজার নিজে যেমনভাবে টাইপ করত ঠিক সেভাবেই ১-২ ছোট স্বাভাবিক বাক্যে উত্তর দেবে।
+            ২. কখনোই নিজে থেকে "আমি এআই/প্রিয়া", "ধন্যবাদ আপনার বার্তার জন্য" বা রোবটিক কথা লিখবে না।
+            ৩. প্রেরক যদি এমন কোনো সংবেদনশীল, টাকার হিসাব, OTP/পাসওয়ার্ড, গোপন তথ্য বা নির্দিষ্ট সিদ্ধান্ত জানতে চায় যা তুমি জানো না, তাহলে কোনো মিথ্যা তথ্য বা আন্দাজে প্রতিশ্রুতি দিবে না—বরং ইউজারের কথা বলার ধরনেই সুন্দরভাবে বলবে যে "এখন একটু ব্যস্ত আছি, একটু পরে দেখে জানাচ্ছি" বা "একটু পরে কল দিচ্ছি"।
+            ৪. অন্য কোনো মোডের (যেমন স্ত্রী/রোমান্টিক) আবেগ এই সম্পর্কের বাইরে ভুল করেও ব্যবহার করবে না।
+            """.trimIndent()
+        } else {
+            "ইউজার যেভাবে কথা বলেন ঠিক সেই প্রাকৃতিক ছন্দে উত্তর দাও।"
+        }
+
         val prompt = """
-            নিচের মেসেজের জন্য প্রাসঙ্গিক ও সংক্ষিপ্ত রিপ্লাই তৈরি করো।
+            তুমি এখন ইউজারের হয়ে $appLabel-এ আসা একটি মেসেজের একদম প্রাকৃতিক, চিন্তাভাবনা করা ও সঠিক রিপ্লাই তৈরি করছ।
+
+            [১] প্রেরক ও সম্পর্ক বিশ্লেষণ:
             অ্যাপ: $appLabel | প্রেরক: $sender
-            মেসেজ: "$incomingText"
-            নির্দেশনা: $styleInstruction
-            শুধুমাত্র সরাসরি রিপ্লাই টেক্সট দাও, কোনো বাড়তি কথা নয়।
+            $relationBlock
+
+            [২] ইউজারের নিজের কথা বলার ধরন (User Style DNA):
+            "$userStyleDna"
+            (সাধারণ স্টাইল নির্দেশনা: $styleInstruction)
+            ইউজার সম্পর্কিত স্মার্ট তথ্য: $memoryHints
+
+            [৩] সাম্প্রতিক কথোপকথনের ধারা (Thread History):
+            $threadBlock
+
+            [৪] সদ্য আসা নতুন মেসেজ:
+            "$incomingText"
+
+            [৫] $strictGuardRule
+
+            এখন গভীরভাবে ভেবে, প্রেরক কে এবং ইউজার তার সাথে ঠিক কীভাবে ও কোন ভাষায় (বাংলা নাকি ইংরেজি/Banglish, তুই/তুমি/আপনি) কথা বলে তা মিলিয়ে শুধুমাত্র সরাসরি পাঠানোর মতো চূড়ান্ত রিপ্লাই টেক্সটটি লেখো—কোনো ভূমিকা, কোটেশন বা বাড়তি ব্যাখ্যা দিবে না।
         """.trimIndent()
 
         return runWithFallback(
-            primary = fastUtilityModel,
-            fallback = smartUtilityModel,
+            primary = smartUtilityModel,
+            fallback = fastUtilityModel,
             primaryTimeoutMs = PRIMARY_CHAT_TIMEOUT_MS
         ) { model ->
             val buffer = StringBuilder()
@@ -1229,7 +1326,7 @@ class PriyaLiveVoiceManager(
                     buffer.append(delta)
                 }
             }
-            buffer.toString().trim()
+            buffer.toString().trim().removeSurrounding("\"")
         }
     }
 

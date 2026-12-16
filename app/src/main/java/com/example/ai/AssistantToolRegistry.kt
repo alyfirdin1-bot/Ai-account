@@ -5,6 +5,8 @@ import android.util.Log
 import com.example.automation.SmartAutomationManager
 import com.example.data.AppStateBus
 import com.example.data.AssistantSettingsRepository
+import com.example.data.ContactRelationType
+import com.example.data.ContactReplyProfile
 import com.example.data.FinanceTransaction
 import com.example.data.FinanceType
 import com.example.data.ImageGenUiState
@@ -327,6 +329,18 @@ class AssistantToolRegistry(
                 "custom_instruction" to Schema.string("Specific behavior, relationship, language, or emotional tone requested by the user.")
             ),
             optionalParameters = listOf("custom_instruction")
+        ),
+        FunctionDeclaration(
+            name = "save_contact_reply_style",
+            description = "Saves who a WhatsApp/Messenger contact is (family, partner, friend, work, acquaintance) and exact speaking style/sample phrases the user uses with them for smart human-like auto-replies.",
+            parameters = mapOf(
+                "contact_name" to Schema.string("Contact name or keyword (e.g., Ma, Karim, Boss)."),
+                "relation" to Schema.string("'family'|'partner'|'friend'|'work'|'acquaintance'"),
+                "tone_note" to Schema.string("How user speaks to them (e.g., tui kore, Banglish, respectful apni)."),
+                "sample_phrases" to Schema.string("Example phrases user normally sends to this person."),
+                "auto_reply_allowed" to Schema.boolean("True to auto-send, false for draft-only.")
+            ),
+            optionalParameters = listOf("tone_note", "sample_phrases", "auto_reply_allowed")
         )
     )
 
@@ -822,6 +836,40 @@ class AssistantToolRegistry(
                         true,
                         "প্রিয়ার আচরণ মোড এখন স্থায়ীভাবে '${mode.labelBn}'$detail করা হয়েছে। পরবর্তী সুইচ না করা পর্যন্ত সব কথা, ভাষা ও আবেগ এই মোডেই থাকবে।"
                     )
+                }
+
+                "save_contact_reply_style" -> {
+                    val contactName = call.argString("contact_name").trim()
+                    val relRaw = call.argString("relation").lowercase()
+                    val toneNote = call.argString("tone_note").trim()
+                    val samplePhrases = call.argString("sample_phrases").trim()
+                    val autoAllow = call.argBoolean("auto_reply_allowed", true)
+                    if (contactName.isEmpty()) {
+                        resultPayload(false, "কন্টাক্টের নাম পাওয়া যায়নি।")
+                    } else {
+                        val relation = when {
+                            relRaw.contains("fam") || relRaw.contains("মা") || relRaw.contains("বাবা") || relRaw.contains("পরিবার") -> ContactRelationType.FAMILY
+                            relRaw.contains("part") || relRaw.contains("wife") || relRaw.contains("সঙ্গী") || relRaw.contains("প্রেমিকা") -> ContactRelationType.SPOUSE_PARTNER
+                            relRaw.contains("friend") || relRaw.contains("বন্ধু") || relRaw.contains("দোস্ত") -> ContactRelationType.CLOSE_FRIEND
+                            relRaw.contains("work") || relRaw.contains("boss") || relRaw.contains("বস") || relRaw.contains("অফিস") -> ContactRelationType.BOSS_WORK
+                            else -> ContactRelationType.fromId(relRaw)
+                        }
+                        settingsRepository.upsertContactProfile(
+                            ContactReplyProfile(
+                                id = UUID.randomUUID().toString(),
+                                contactNameOrKeyword = contactName,
+                                relation = relation,
+                                customToneNote = toneNote,
+                                sampleUserPhrases = samplePhrases,
+                                autoReplyAllowed = autoAllow
+                            )
+                        )
+                        logToolBadge("রিপ্লাই প্রোফাইল: $contactName")
+                        resultPayload(
+                            true,
+                            "$contactName-এর সাথে আপনার '${relation.labelBn}' সম্পর্ক এবং কথা বলার ধরন সেভ করা হয়েছে। এখন থেকে মেসেজ এলে ঠিক আপনার মতো করেই রিপ্লাই দেবে।"
+                        )
+                    }
                 }
 
                 else -> resultPayload(false, "অজানা ফাংশন: ${call.name}")

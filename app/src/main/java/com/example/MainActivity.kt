@@ -139,6 +139,7 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
     val activeSquadSpeaker by viewModel.activeSquadSpeaker.collectAsStateWithLifecycle()
     val conversations by viewModel.conversations.collectAsStateWithLifecycle()
     val capturedMessages by viewModel.capturedMessages.collectAsStateWithLifecycle()
+    val contactProfiles by viewModel.contactProfiles.collectAsStateWithLifecycle()
     val wakeWordServiceRunning by viewModel.wakeWordServiceRunning.collectAsStateWithLifecycle()
     val wakeWordListening by viewModel.wakeWordListening.collectAsStateWithLifecycle()
     val floatingOrbVisible by viewModel.floatingOrbVisible.collectAsStateWithLifecycle()
@@ -650,12 +651,16 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         settings = settings,
                         notificationAccessEnabled = permissions.notificationAccessEnabled,
                         capturedMessages = capturedMessages,
+                        contactProfiles = contactProfiles,
                         onOpenNotificationSettings = openNotificationAccess,
                         onToggleWhatsAppAutoReply = { viewModel.setAutoReplyWhatsApp(it) },
                         onToggleMessengerAutoReply = { viewModel.setAutoReplyMessenger(it) },
                         onToggleAutoSpeakMessages = { viewModel.setAutoSpeakIncomingMessages(it) },
                         onTestSpeechReadout = { viewModel.testIncomingMessageSpeech() },
                         onSaveAutoReplyInstruction = { viewModel.setAutoReplyInstruction(it) },
+                        onSaveUserStyleProfile = { sample, strict -> viewModel.setUserReplyStyleProfile(sample, strict) },
+                        onUpsertContactProfile = { viewModel.upsertContactProfile(it) },
+                        onDeleteContactProfile = { viewModel.deleteContactProfile(it) },
                         onSendAiReply = { viewModel.sendAiDraftedReply(it) },
                         onSendManualReply = { id, body -> viewModel.sendManualReply(id, body) },
                         modifier = Modifier.weight(1f)
