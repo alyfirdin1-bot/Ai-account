@@ -7,8 +7,10 @@ import com.example.data.AiSquadTaskItem
 import com.example.data.AssistantSettingsRepository
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -69,22 +71,29 @@ class AiSquadManager(
         systemInstructionText: String,
         userPrompt: String
     ): String {
+        val fullInstruction = "$systemInstructionText\nগুরুত্বপূর্ণ নির্দেশনা: সব সময় পরিষ্কার ও স্বাভাবিক বাংলায় কথা বলবে এবং ব্যাখ্যা দেবে।"
         val primaryModel = Firebase.ai.generativeModel(
-            modelName = "gemini-2.5-flash",
+            modelName = "gemini-4-hydrogen",
             generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.LOW
+                }
                 maxOutputTokens = 3000
                 temperature = 0.7f
             },
-            systemInstruction = content { text(systemInstructionText) }
+            systemInstruction = content { text(fullInstruction) }
         )
 
         val fallbackModel = Firebase.ai.generativeModel(
             modelName = "gemini-3.5-flash-lite",
             generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
                 maxOutputTokens = 2500
                 temperature = 0.7f
             },
-            systemInstruction = content { text(systemInstructionText) }
+            systemInstruction = content { text(fullInstruction) }
         )
 
         val userContent = content { text(userPrompt) }

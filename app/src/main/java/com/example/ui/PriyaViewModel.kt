@@ -938,6 +938,7 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun switchLiveSpeaker(agent: AiSquadAgent?) {
         AppStateBus.setActiveSquadSpeaker(agent)
+        graph.voiceManager.notifySquadSpeakerSwitched(agent)
         val name = agent?.let { "${it.nameBn} (${it.roleTitleBn})" } ?: "প্রিয়া"
         _statusBanner.value = "লাইভ ভয়েস স্পিকার পরিবর্তিত হয়ে এখন '$name'-এর সাথে যুক্ত।"
     }

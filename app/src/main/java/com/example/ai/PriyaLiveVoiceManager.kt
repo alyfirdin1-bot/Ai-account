@@ -163,7 +163,7 @@ class PriyaLiveVoiceManager(
             """
             ⚠️ বর্তমানে তুমি 'প্রিয়া' নন, বরং স্পেশালিস্ট এআই সদস্য '${activeAgent.nameBn}' (${activeAgent.roleTitleBn}) হিসেবে লাইভ কথা বলছ!
             ${activeAgent.systemPrompt}
-            - ইউজারের যেকোনো লাইভ কথায় সরাসরি ${activeAgent.nameBn}-এর ব্যক্তিত্ব ও দক্ষতা অনুযায়ী উত্তর দাও।
+            - ইউজারের যেকোনো লাইভ কথায় সরাসরি ${activeAgent.nameBn}-এর ব্যক্তিত্ব ও দক্ষতা অনুযায়ী স্পষ্ট ও স্বাভাবিক বাংলায় উত্তর দাও।
             """.trimIndent()
         } else {
             """
@@ -893,10 +893,28 @@ class PriyaLiveVoiceManager(
             scope.launch {
                 runCatching {
                     session.send(
-                        "[SYSTEM_BEHAVIOR_MODE_SWITCH] এখন থেকেই ইউজারের নির্দেশ অনুযায়ী তুমি '${mode.labelBn}'$customNote মোডে কথা বলবে। ${if (customPrompt.isNotBlank()) customPrompt else mode.promptInstruction} পরবর্তী সুইচ না করা পর্যন্ত এই মোডেই স্থির থাকো।"
+                        "[SYSTEM_BEHAVIOR_MODE_SWITCH] এখন থেকেই ইউজারের নির্দেশ অনুযায়ী তুমি '${mode.labelBn}'$customNote মোডে বাংলায় কথা বলবে। ${if (customPrompt.isNotBlank()) customPrompt else mode.promptInstruction} পরবর্তী সুইচ না করা পর্যন্ত এই মোডেই স্থির থাকো।"
                     )
                 }.onFailure { e ->
                     Log.w(TAG, "Failed to push mode steer to live session", e)
+                }
+            }
+        }
+    }
+
+    fun notifySquadSpeakerSwitched(agent: com.example.data.AiSquadAgent?) {
+        val speakerName = agent?.nameBn ?: "প্রিয়া"
+        val roleDesc = agent?.roleTitleBn ?: cachedSettings.behaviorMode.labelBn
+        val prompt = agent?.systemPrompt ?: buildBehaviorPersonaDescription(cachedSettings)
+        val session = activeLiveSession
+        if (session != null && !session.isClosed()) {
+            scope.launch {
+                runCatching {
+                    session.send(
+                        "[SYSTEM_SPEAKER_SWITCH] এখন থেকে তুমি '$speakerName' ($roleDesc) হিসেবে স্পষ্ট বাংলায় কথা বলছ। $prompt"
+                    )
+                }.onFailure { e ->
+                    Log.w(TAG, "Failed to push speaker steer to live session", e)
                 }
             }
         }
