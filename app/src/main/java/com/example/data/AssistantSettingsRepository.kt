@@ -63,6 +63,8 @@ class AssistantSettingsRepository(private val context: Context) {
         val SMART_RULES_JSON = stringPreferencesKey("smart_rules_json")
         val USAGE_LIMITS_JSON = stringPreferencesKey("usage_limits_json")
         val AI_SQUAD_TASKS_JSON = stringPreferencesKey("ai_squad_tasks_json")
+        val BEHAVIOR_MODE = stringPreferencesKey("behavior_mode")
+        val CUSTOM_BEHAVIOR_PROMPT = stringPreferencesKey("custom_behavior_prompt")
     }
 
     val settingsFlow: Flow<AssistantSettings> = context.assistantDataStore.data.map { prefs ->
@@ -95,7 +97,9 @@ class AssistantSettingsRepository(private val context: Context) {
             ownerVoiceLockEnabled = prefs[Keys.OWNER_VOICE_LOCK_ENABLED] ?: (prefs[Keys.OWNER_VOICEPRINT_JSON] != null),
             voiceMatchThresholdPercent = (prefs[Keys.VOICE_MATCH_THRESHOLD] ?: 50).coerceIn(35, 90),
             antiNoiseStrictMode = prefs[Keys.ANTI_NOISE_STRICT_MODE] ?: true,
-            ownerVoiceprint = parseVoiceprint(prefs[Keys.OWNER_VOICEPRINT_JSON])
+            ownerVoiceprint = parseVoiceprint(prefs[Keys.OWNER_VOICEPRINT_JSON]),
+            behaviorMode = PriyaBehaviorMode.fromId(prefs[Keys.BEHAVIOR_MODE] ?: PriyaBehaviorMode.WIFE.id),
+            customBehaviorPrompt = prefs[Keys.CUSTOM_BEHAVIOR_PROMPT] ?: ""
         )
     }
 
@@ -165,6 +169,17 @@ class AssistantSettingsRepository(private val context: Context) {
 
     suspend fun setVoice(voice: AssistantVoice) {
         context.assistantDataStore.edit { it[Keys.VOICE_ID] = voice.id }
+    }
+
+    suspend fun setBehaviorMode(mode: PriyaBehaviorMode, customPrompt: String? = null) {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.BEHAVIOR_MODE] = mode.id
+            if (customPrompt != null) {
+                prefs[Keys.CUSTOM_BEHAVIOR_PROMPT] = customPrompt.trim()
+            } else if (mode != PriyaBehaviorMode.CUSTOM) {
+                prefs[Keys.CUSTOM_BEHAVIOR_PROMPT] = ""
+            }
+        }
     }
 
     suspend fun setWakeWordEnabled(enabled: Boolean) {

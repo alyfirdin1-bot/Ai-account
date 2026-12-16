@@ -35,6 +35,7 @@ import com.example.data.IntruderLogEntry
 import com.example.data.LiveVoiceState
 import com.example.data.MeetingSummaryResult
 import com.example.data.MemoryItem
+import com.example.data.PriyaBehaviorMode
 import com.example.data.SmartReminder
 import com.example.data.SmartRule
 import com.example.data.VoiceGateStatus
@@ -155,6 +156,9 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     private val _permissionsStatus = MutableStateFlow(SystemPermissionsStatus())
     val permissionsStatus: StateFlow<SystemPermissionsStatus> = _permissionsStatus.asStateFlow()
 
+    val incomingScreenShareRequest: StateFlow<Boolean> = graph.remoteControllerSync.incomingScreenShareRequest
+    val isScreenSharingLocally: StateFlow<Boolean> = com.example.remote.ScreenShareForegroundService.isSharing
+
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
@@ -167,11 +171,28 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         graph.remoteControllerSync.startSync()
     }
 
+    fun dismissScreenShareRequest() {
+        graph.remoteControllerSync.dismissScreenShareRequest()
+    }
+
+    fun stopLocalScreenShare() {
+        com.example.remote.ScreenShareForegroundService.stop(appContext)
+        graph.remoteControllerSync.setScreenShareState(
+            requested = false,
+            accepted = false,
+            active = false,
+            clearFrame = true
+        )
+        _statusBanner.value = "লাইভ স্ক্রিন শেয়ার বন্ধ করা হয়েছে।"
+    }
+
     fun sendRemoteControlCommand(targetDeviceId: String, action: String, x: Float = 0f, y: Float = 0f, extraText: String = "") {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 graph.remoteControllerSync.sendAdminCommand(targetDeviceId, action, x, y, extraText)
-                _statusBanner.value = "রিমোট কমান্ড পাঠানো হয়েছে ($action)"
+                if (action != "TAP" && action != "SWIPE") {
+                    _statusBanner.value = "রিমোট কমান্ড পাঠানো হয়েছে ($action)"
+                }
             } catch (e: Exception) {
                 _statusBanner.value = "রিমোট কমান্ড পাঠানো ব্যর্থ: ${e.localizedMessage}"
             }
@@ -241,7 +262,27 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendTextCommand(text: String) = graph.voiceManager.sendTextCommand(text)
+    fun sendTextCommand(text: String, liveCameraBitmap: Bitmap? = null) =
+        graph.voiceManager.sendTextCommand(text, liveCameraBitmap)
+
+    fun sendChatMediaUri(uri: Uri, caption: String = "") =
+        graph.voiceManager.sendMediaToPriyaChat(uri, caption)
+
+    fun sendLiveCameraFrame(bitmap: Bitmap) =
+        graph.voiceManager.sendLiveCameraFrameToVoice(bitmap)
+
+    fun setBehaviorMode(mode: PriyaBehaviorMode, customPrompt: String = "") {
+        viewModelScope.launch {
+            graph.settingsRepository.setBehaviorMode(mode, customPrompt.ifBlank { null })
+            graph.voiceManager.notifyBehaviorModeSwitched(mode, customPrompt)
+            AppStateBus.appendConversation(
+                role = com.example.data.MessageRole.TOOL,
+                text = "আচরণ মোড পরিবর্তন: ${mode.labelBn}"
+            )
+            _statusBanner.value = "প্রিয়ার আচরণ এখন '${mode.labelBn}' মোডে সেভ হয়েছে — পরের নির্দেশ না দেওয়া পর্যন্ত এই মোডেই থাকবে।"
+        }
+    }
+
     fun clearConversations() = AppStateBus.clearConversations()
 
     fun selectVoice(voice: AssistantVoice) {

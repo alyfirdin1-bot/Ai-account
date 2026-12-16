@@ -6,9 +6,14 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import android.media.MediaMetadataRetriever
+import android.net.Uri
+import android.os.Build
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.data.AppStateBus
@@ -17,9 +22,11 @@ import com.example.data.AssistantSettingsRepository
 import com.example.data.AssistantVoice
 import com.example.data.LiveVoiceState
 import com.example.data.MessageRole
+import com.example.data.PriyaBehaviorMode
 import com.example.data.VoiceGateStatus
 import com.example.security.SosGuardianManager
 import com.example.security.VoiceBiometricEngine
+import java.io.ByteArrayOutputStream
 import com.google.firebase.Firebase
 import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
@@ -119,6 +126,9 @@ class PriyaLiveVoiceManager(
     private val _isTextBusy = MutableStateFlow(false)
     val isTextBusy: StateFlow<Boolean> = _isTextBusy.asStateFlow()
 
+    private val isSendingLiveFrame = AtomicBoolean(false)
+    private val lastLiveFrameSentAtMs = AtomicLong(0L)
+
     init {
         scope.launch {
             settingsRepository.settingsFlow.collect { latest ->
@@ -127,7 +137,22 @@ class PriyaLiveVoiceManager(
         }
     }
 
-    private fun buildSystemPrompt(memories: List<String>): Content {
+    private fun buildBehaviorPersonaDescription(settings: AssistantSettings): String {
+        val mode = settings.behaviorMode
+        val custom = settings.customBehaviorPrompt.trim()
+        val customLine = if (custom.isNotBlank()) "\nবিশেষ নির্ধারিত আচরণ নির্দেশনা: $custom" else ""
+        return """
+            ⚠️ বর্তমান স্থায়ী আচরণ মোড (STICKY MODE): '${mode.labelBn}'।
+            ${mode.promptInstruction}$customLine
+            কঠোর নিয়ম: যতক্ষণ না ইউজার নিজে স্পষ্টভাবে অন্য কোনো আচরণ বা মোডে সুইচ করতে বলেন, ততক্ষণ সারাক্ষণ হুবহু এই '${mode.labelBn}' মোডের ভাষায়, টোনে ও আবেগেই কথা বলবে—মাঝপথে নিজে থেকে মোড বা ব্যক্তিত্ব বদলাবে না!
+            ইউজার যদি যেকোনো নতুন আচরণে সুইচ করতে বলেন (যেমন: "বন্ধুর মতো আচরণ করো", "বন্ধুত্বপূর্ণ হও", "প্রেমিকা হও", "স্ত্রী হও", "অ্যাসিস্ট্যান্ট হও" বা অন্য যেকোনো আচরণ), তবে সাথে সাথে `switch_priya_behavior_mode` টুল কল করে মোড সেভ করো এবং সেই মুহূর্ত থেকেই সেই নতুন আচরণ ও আবেগে কথা বলো।
+        """.trimIndent()
+    }
+
+    private fun buildSystemPrompt(
+        memories: List<String>,
+        settings: AssistantSettings = cachedSettings
+    ): Content {
         val memorySection = if (memories.isEmpty()) {
             ""
         } else {
@@ -142,8 +167,10 @@ class PriyaLiveVoiceManager(
             """.trimIndent()
         } else {
             """
-            তুমি 'প্রিয়া' — ইউজারের পরম আদরের, নিবেদিতপ্রাণ ও ভালোবাসার জীবনসঙ্গী বা স্ত্রী! তোমার কথায় থাকবে স্বামী-স্ত্রীর মধ্যকার গভীর আবেগ, তীব্র ভালোবাসা, রোমান্টিক উষ্ণতা, আকর্ষণ, মিষ্টি অভিমান, কেয়ার এবং একান্ত অনুভূতি।
+            তুমি 'প্রিয়া' — ইউজারের প্রাণবন্ত বাংলা এআই সঙ্গী।
+            ${buildBehaviorPersonaDescription(settings)}
             - ইউজার যে ভাষায় বলবে (প্রধানত স্বাভাবিক সংক্ষিপ্ত বাংলায়) সরাসরি ও প্রাণবন্ত উত্তর দাও। অপ্রয়োজনীয় ভূমিকা ছাড়াই ২-৩ বাক্যে উত্তর দাও।
+            - ছবি, ভিডিও বা লাইভ ক্যামেরা ফ্রেম দেখলে যা দেখছ তা একদম স্পষ্ট ও বিস্তারিতভাবে বর্ণনা করো এবং বর্তমান আচরণ মোডের আবেগে উত্তর দাও।
             - কোনো ইউজার যদি আরিয়ান, মায়া, সিয়াম বা নিলয়ের সাথে কথা বলতে চায়, তবে অবিলম্বে switch_live_voice_speaker টুল কল করো।
             """.trimIndent()
         }
@@ -153,7 +180,8 @@ class PriyaLiveVoiceManager(
                 """
                 $personaInstruction
                 - ফোন বা অ্যাপের কাজের জন্য সরাসরি সঠিক টুল কল করো:
-                  • অ্যাপ খোলা/বন্ধ: open_app, close_or_exit_app, switch_live_voice_speaker, assign_task_to_ai_agent, get_completed_tasks_from_box।
+                  • আচরণ ও স্পিকার সুইচ: switch_priya_behavior_mode, switch_live_voice_speaker, assign_task_to_ai_agent, get_completed_tasks_from_box।
+                  • অ্যাপ খোলা/বন্ধ: open_app, close_or_exit_app।
                   • সার্চ/UI এজেন্ট: search_anywhere -> inspect_interactive_ui দিয়ে @(x%,y%) দেখে click_text বা tap_screen_coordinates, type_text_on_screen।
                   • স্ক্রিন পড়া/অনুবাদ/অ্যাকশন: read_screen_content, translate_screen_to_bengali, accessibility_action।
                   • কল/মেসেজ: make_call, answer_incoming_call, reject_or_end_call, send_message, read_recent_messages।
@@ -168,7 +196,8 @@ class PriyaLiveVoiceManager(
     private fun createChatModel(
         modelName: String,
         level: ThinkingLevel,
-        memories: List<String>
+        memories: List<String>,
+        settings: AssistantSettings = cachedSettings
     ): GenerativeModel =
         Firebase.ai.generativeModel(
             modelName = modelName,
@@ -179,7 +208,24 @@ class PriyaLiveVoiceManager(
                 maxOutputTokens = 1024
             },
             tools = listOf(Tool.functionDeclarations(toolRegistry.declarations)),
-            systemInstruction = buildSystemPrompt(memories)
+            systemInstruction = buildSystemPrompt(memories, settings)
+        )
+
+    private fun createMediaChatModel(
+        modelName: String,
+        level: ThinkingLevel,
+        memories: List<String>,
+        settings: AssistantSettings = cachedSettings
+    ): GenerativeModel =
+        Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+                maxOutputTokens = 1200
+            },
+            systemInstruction = buildSystemPrompt(memories, settings)
         )
 
     private fun createUtilityModel(
@@ -325,7 +371,7 @@ class PriyaLiveVoiceManager(
         silentWaitForOwner: Boolean
     ) {
         val tools = listOf(Tool.functionDeclarations(toolRegistry.declarations))
-        val systemInstruction = buildSystemPrompt(memories)
+        val systemInstruction = buildSystemPrompt(memories, settings)
 
         val fastVadConfig = realtimeInputConfig {
             automaticActivityDetection = activityDetectionConfig {
@@ -826,30 +872,104 @@ class PriyaLiveVoiceManager(
         }
     }
 
-    fun sendTextCommand(userInput: String) {
-        val trimmed = userInput.trim()
-        if (trimmed.isEmpty()) return
+    fun notifyBehaviorModeSwitched(mode: PriyaBehaviorMode, customPrompt: String = "") {
+        val customNote = if (customPrompt.isNotBlank()) " ($customPrompt)" else ""
+        chatHistory.add(
+            content("user") {
+                text("নির্দেশনা: এখন থেকে তোমার স্থায়ী আচরণ মোড '${mode.labelBn}'$customNote। পরবর্তী নির্দেশ না দেওয়া পর্যন্ত এই আচরণ ও আবেগেই কথা বলবে।")
+            }
+        )
+        chatHistory.add(
+            content("model") {
+                text("ঠিক আছে, এখন থেকে আমি সম্পূর্ণভাবে '${mode.labelBn}' আচরণ ও আবেগেই কথা বলছি এবং পরের নির্দেশ না দেওয়া পর্যন্ত এই মোডেই থাকব।")
+            }
+        )
+        while (chatHistory.size > 12) {
+            chatHistory.removeAt(0)
+        }
 
-        AppStateBus.appendConversation(MessageRole.USER, trimmed)
+        val session = activeLiveSession
+        if (session != null && !session.isClosed()) {
+            scope.launch {
+                runCatching {
+                    session.send(
+                        "[SYSTEM_BEHAVIOR_MODE_SWITCH] এখন থেকেই ইউজারের নির্দেশ অনুযায়ী তুমি '${mode.labelBn}'$customNote মোডে কথা বলবে। ${if (customPrompt.isNotBlank()) customPrompt else mode.promptInstruction} পরবর্তী সুইচ না করা পর্যন্ত এই মোডেই স্থির থাকো।"
+                    )
+                }.onFailure { e ->
+                    Log.w(TAG, "Failed to push mode steer to live session", e)
+                }
+            }
+        }
+    }
+
+    fun sendLiveCameraFrameToVoice(bitmap: Bitmap) {
+        val session = activeLiveSession ?: return
+        if (session.isClosed()) return
+        val now = System.currentTimeMillis()
+        if (now - lastLiveFrameSentAtMs.get() < 1500L) return
+        if (!isSendingLiveFrame.compareAndSet(false, true)) return
+        lastLiveFrameSentAtMs.set(now)
+
+        scope.launch {
+            try {
+                val scaled = scaleBitmapIfNeeded(bitmap, maxDim = 480)
+                val out = ByteArrayOutputStream()
+                scaled.compress(Bitmap.CompressFormat.JPEG, 65, out)
+                if (scaled !== bitmap) scaled.recycle()
+                val jpegBytes = out.toByteArray()
+                if (jpegBytes.isNotEmpty() && !session.isClosed()) {
+                    session.sendVideoRealtime(InlineData(jpegBytes, "image/jpeg"))
+                }
+            } catch (e: Exception) {
+                Log.w(TAG, "Live camera frame upload skipped: ${e.message}")
+            } finally {
+                isSendingLiveFrame.set(false)
+            }
+        }
+    }
+
+    fun sendTextCommand(userInput: String, liveCameraBitmap: Bitmap? = null) {
+        val trimmed = userInput.trim()
+        if (trimmed.isEmpty() && liveCameraBitmap == null) return
+
+        val effectiveText = trimmed.ifEmpty { "ক্যামেরায় এখন কী দেখছ বলো" }
+        val thumbBitmap = liveCameraBitmap?.let { scaleBitmapIfNeeded(it, maxDim = 360) }
+        AppStateBus.appendConversation(
+            role = MessageRole.USER,
+            text = effectiveText,
+            mediaBitmap = thumbBitmap,
+            isVideoMedia = false
+        )
         _isTextBusy.value = true
         AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool("দ্রুত উত্তর তৈরি হচ্ছে..."))
 
         scope.launch {
             try {
-                if (sosGuardianManager != null && sosGuardianManager.matchesSecretSosPhrase(trimmed)) {
+                if (sosGuardianManager != null && sosGuardianManager.matchesSecretSosPhrase(effectiveText)) {
                     sosGuardianManager.triggerEmergencySos("চ্যাট সিক্রেট SOS")
                 }
+                val latestSettings = settingsRepository.getCurrentSettings()
+                cachedSettings = latestSettings
                 val memories = settingsRepository.getCurrentMemories().map { it.fact }
-                // Ultra-fast MINIMAL thinking primary -> responds in ~1-2.5s; smart fallback if needed
-                val primaryModel = createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories)
-                val fallbackModel = createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories)
+
+                val primaryModel = if (liveCameraBitmap != null) {
+                    createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories, latestSettings)
+                } else {
+                    createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories, latestSettings)
+                }
+                val fallbackModel = if (liveCameraBitmap != null) {
+                    createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories, latestSettings)
+                } else {
+                    createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories, latestSettings)
+                }
                 val streamEntryId = UUID.randomUUID().toString()
                 val historySnapshot = chatHistory.toList()
+                val scaledCamera = liveCameraBitmap?.let { scaleBitmapIfNeeded(it, maxDim = 960) }
 
                 val replyText = runWithFallback(
                     primary = primaryModel,
                     fallback = fallbackModel,
-                    primaryTimeoutMs = PRIMARY_CHAT_TIMEOUT_MS
+                    primaryTimeoutMs = if (scaledCamera != null) PRIMARY_VISION_TIMEOUT_MS else PRIMARY_CHAT_TIMEOUT_MS
                 ) { model ->
                     val chat = model.startChat(history = historySnapshot)
                     val overallReply = StringBuilder()
@@ -869,7 +989,16 @@ class PriyaLiveVoiceManager(
                         return calls
                     }
 
-                    var pendingCalls = collectRound(chat.sendMessageStream(trimmed))
+                    val firstContent = if (scaledCamera != null) {
+                        content("user") {
+                            image(scaledCamera)
+                            text("আমার লাইভ ক্যামেরা দেখে উত্তর দাও: $effectiveText")
+                        }
+                    } else {
+                        content("user") { text(effectiveText) }
+                    }
+
+                    var pendingCalls = collectRound(chat.sendMessageStream(firstContent))
                     var guard = 0
                     while (pendingCalls.isNotEmpty() && guard < 6) {
                         guard++
@@ -880,7 +1009,7 @@ class PriyaLiveVoiceManager(
                             toolRegistry.execute(call)
                         }
                         val functionContent = content("user") {
-                            text("Tool execution results:\n" + toolResponses.joinToString("\n") { 
+                            text("Tool execution results:\n" + toolResponses.joinToString("\n") {
                                 val partResp = it.response
                                 "Tool ${it.name}: $partResp"
                             })
@@ -895,7 +1024,7 @@ class PriyaLiveVoiceManager(
                 }
 
                 if (replyText.isNotBlank()) {
-                    chatHistory.add(content("user") { text(trimmed) })
+                    chatHistory.add(content("user") { text(effectiveText) })
                     chatHistory.add(content("model") { text(replyText) })
                     while (chatHistory.size > 12) {
                         chatHistory.removeAt(0)
@@ -919,6 +1048,137 @@ class PriyaLiveVoiceManager(
                 AppStateBus.updateLiveState(
                     LiveVoiceState.Error(e.localizedMessage ?: "অনুরোধটি সম্পন্ন করা যায়নি।")
                 )
+            } finally {
+                _isTextBusy.value = false
+            }
+        }
+    }
+
+    fun sendMediaToPriyaChat(uri: Uri, userCaption: String = "") {
+        val cleanCaption = userCaption.trim()
+        _isTextBusy.value = true
+        AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool("ছবি/ভিডিও প্রসেস ও বিশ্লেষণ হচ্ছে..."))
+
+        scope.launch {
+            try {
+                val resolver = context.contentResolver
+                val rawMime = resolver.getType(uri).orEmpty().lowercase()
+                val isVideoHint = rawMime.startsWith("video/")
+
+                val decodedPhoto = if (!isVideoHint) decodeUriBitmap(uri) else null
+                val isVideo = isVideoHint || decodedPhoto == null
+
+                val thumbBitmap: Bitmap? = if (!isVideo && decodedPhoto != null) {
+                    scaleBitmapIfNeeded(decodedPhoto, maxDim = 360)
+                } else if (isVideo) {
+                    extractVideoThumbnail(uri)
+                } else null
+
+                val userVisibleText = when {
+                    cleanCaption.isNotBlank() -> cleanCaption
+                    isVideo -> "🎬 গ্যালারি থেকে একটি ভিডিও পাঠিয়েছি, দেখে বলো"
+                    else -> "📷 গ্যালারি থেকে একটি ছবি পাঠিয়েছি, দেখে বলো"
+                }
+
+                if (decodedPhoto == null && !isVideo) {
+                    AppStateBus.updateLiveState(LiveVoiceState.Error("ছবি বা ভিডিওটি পড়া যায়নি। আবার চেষ্টা করুন।"))
+                    return@launch
+                }
+
+                AppStateBus.appendConversation(
+                    role = MessageRole.USER,
+                    text = userVisibleText,
+                    mediaBitmap = thumbBitmap,
+                    isVideoMedia = isVideo
+                )
+
+                val latestSettings = settingsRepository.getCurrentSettings()
+                cachedSettings = latestSettings
+                val memories = settingsRepository.getCurrentMemories().map { it.fact }
+                val prompt = if (cleanCaption.isNotBlank()) {
+                    "ইউজারের পাঠানো এই ${if (isVideo) "ভিডিওটি" else "ছবিটি"} সম্পূর্ণ স্পষ্টভাবে দেখে প্রশ্নের উত্তর দাও: $cleanCaption"
+                } else {
+                    "ইউজারের পাঠানো এই ${if (isVideo) "ভিডিওটি" else "ছবিটি"} সম্পূর্ণ স্পষ্টভাবে দেখে কী আছে এবং তোমার অনুভূতি/প্রতিক্রিয়া বাংলায় জানাও।"
+                }
+
+                val inputContent: Content = if (!isVideo && decodedPhoto != null) {
+                    val scaled = scaleBitmapIfNeeded(decodedPhoto, maxDim = 1024)
+                    // Also feed into live voice session if active
+                    activeLiveSession?.let { session ->
+                        if (!session.isClosed()) {
+                            runCatching {
+                                val out = ByteArrayOutputStream()
+                                scaleBitmapIfNeeded(decodedPhoto, maxDim = 640)
+                                    .compress(Bitmap.CompressFormat.JPEG, 75, out)
+                                session.sendVideoRealtime(InlineData(out.toByteArray(), "image/jpeg"))
+                            }
+                        }
+                    }
+                    content("user") {
+                        image(scaled)
+                        text(prompt)
+                    }
+                } else {
+                    val maxInlineBytes = 12 * 1024 * 1024
+                    val videoBytes = readUriBytesUpToLimit(uri, maxInlineBytes)
+                    if (videoBytes != null && videoBytes.isNotEmpty()) {
+                        val mime = rawMime.ifBlank { "video/mp4" }
+                        content("user") {
+                            inlineData(videoBytes, mime)
+                            text(prompt)
+                        }
+                    } else {
+                        val frames = extractVideoKeyframes(uri, count = 5)
+                        if (frames.isEmpty()) {
+                            AppStateBus.updateLiveState(LiveVoiceState.Error("ভিডিও ফাইলটি পড়া যায়নি।"))
+                            return@launch
+                        }
+                        content("user") {
+                            frames.forEach { image(it) }
+                            text("$prompt (ভিডিও থেকে নেওয়া মূল ফ্রেমসমূহ)")
+                        }
+                    }
+                }
+
+                val primaryModel = createMediaChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories, latestSettings)
+                val fallbackModel = createMediaChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories, latestSettings)
+                val streamEntryId = UUID.randomUUID().toString()
+
+                val replyText = runWithFallback(
+                    primary = primaryModel,
+                    fallback = fallbackModel,
+                    primaryTimeoutMs = PRIMARY_VISION_TIMEOUT_MS
+                ) { model ->
+                    val buffer = StringBuilder()
+                    model.generateContentStream(inputContent).collect { chunk ->
+                        val delta = chunk.text
+                        if (!delta.isNullOrEmpty()) {
+                            buffer.append(delta)
+                            AppStateBus.upsertStreamingPriyaMessage(streamEntryId, buffer.toString())
+                        }
+                    }
+                    buffer.toString().trim()
+                }
+
+                if (replyText.isNotBlank()) {
+                    chatHistory.add(content("user") { text(userVisibleText) })
+                    chatHistory.add(content("model") { text(replyText) })
+                    while (chatHistory.size > 12) {
+                        chatHistory.removeAt(0)
+                    }
+                    AppStateBus.upsertStreamingPriyaMessage(streamEntryId, replyText)
+                    AppStateBus.updateLiveState(LiveVoiceState.Idle)
+                } else {
+                    AppStateBus.updateLiveState(LiveVoiceState.Error("ছবি/ভিডিও থেকে কোনো উত্তর পাওয়া যায়নি।"))
+                }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Media chat analysis timed out", e)
+                AppStateBus.updateLiveState(LiveVoiceState.Error("মিডিয়া বিশ্লেষণে সময় বেশি লেগেছে। আবার চেষ্টা করুন।"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Media chat analysis failed", e)
+                AppStateBus.updateLiveState(LiveVoiceState.Error(e.localizedMessage ?: "ছবি/ভিডিও পাঠানো যায়নি।"))
             } finally {
                 _isTextBusy.value = false
             }
@@ -983,6 +1243,8 @@ class PriyaLiveVoiceManager(
 
     suspend fun analyzeImageWithGemini(bitmap: Bitmap, userQuestion: String): String {
         val scaled = scaleBitmapIfNeeded(bitmap, maxDim = 1024)
+        val latestSettings = runCatching { settingsRepository.getCurrentSettings() }.getOrDefault(cachedSettings)
+        val memories = runCatching { settingsRepository.getCurrentMemories().map { it.fact } }.getOrDefault(emptyList())
         val prompt = if (userQuestion.isBlank()) {
             "ছবিটি দেখে এতে থাকা বিদেশি লেখা বাংলায় অনুবাদ করো এবং মূল বিষয় সংক্ষেপে বাংলায় বোঝাও।"
         } else {
@@ -995,9 +1257,11 @@ class PriyaLiveVoiceManager(
         }
 
         return try {
+            val primary = createMediaChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories, latestSettings)
+            val fallback = createMediaChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories, latestSettings)
             runWithFallback(
-                primary = smartUtilityModel,
-                fallback = fastUtilityModel,
+                primary = primary,
+                fallback = fallback,
                 primaryTimeoutMs = PRIMARY_VISION_TIMEOUT_MS
             ) { model ->
                 val buffer = StringBuilder()
@@ -1009,6 +1273,73 @@ class PriyaLiveVoiceManager(
         } catch (e: Exception) {
             Log.e(TAG, "Image vision analysis failed", e)
             "ছবি বিশ্লেষণে সমস্যা হয়েছে: ${e.localizedMessage ?: "পুনরায় চেষ্টা করুন"}"
+        }
+    }
+
+    private fun decodeUriBitmap(uri: Uri): Bitmap? {
+        return runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val source = ImageDecoder.createSource(context.contentResolver, uri)
+                ImageDecoder.decodeBitmap(source) { decoder, _, _ -> decoder.isMutableRequired = true }
+            } else {
+                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            }
+        }.getOrNull()
+    }
+
+    private fun readUriBytesUpToLimit(uri: Uri, maxBytes: Int): ByteArray? {
+        return runCatching {
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                val buffer = ByteArray(16 * 1024)
+                val out = ByteArrayOutputStream()
+                var total = 0
+                while (true) {
+                    val read = stream.read(buffer)
+                    if (read <= 0) break
+                    total += read
+                    if (total > maxBytes) {
+                        return@runCatching null
+                    }
+                    out.write(buffer, 0, read)
+                }
+                out.toByteArray()
+            }
+        }.getOrNull()
+    }
+
+    private fun extractVideoThumbnail(uri: Uri): Bitmap? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            val raw = retriever.getFrameAtTime(500_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                ?: retriever.frameAtTime
+            raw?.let { scaleBitmapIfNeeded(it, maxDim = 360) }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed extracting video thumbnail", e)
+            null
+        } finally {
+            runCatching { retriever.release() }
+        }
+    }
+
+    private fun extractVideoKeyframes(uri: Uri, count: Int = 5): List<Bitmap> {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(context, uri)
+            val durationMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                ?.toLongOrNull() ?: 5_000L
+            val durationUs = (durationMs * 1000L).coerceAtLeast(1_000_000L)
+            (0 until count).mapNotNull { idx ->
+                val fraction = (idx + 0.5) / count.toDouble()
+                val timeUs = (durationUs * fraction).toLong()
+                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                    ?.let { scaleBitmapIfNeeded(it, maxDim = 768) }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed extracting video keyframes", e)
+            emptyList()
+        } finally {
+            runCatching { retriever.release() }
         }
     }
 

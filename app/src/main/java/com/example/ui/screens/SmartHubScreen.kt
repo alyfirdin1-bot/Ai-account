@@ -176,6 +176,9 @@ fun SmartHubScreen(
     onRejectCall: () -> Unit,
     currentDeviceId: String = "",
     currentDeviceName: String = "",
+    isScreenSharingLocally: Boolean = false,
+    onStartLocalScreenShare: () -> Unit = {},
+    onStopLocalScreenShare: () -> Unit = {},
     onSendRemoteCommand: (String, String, Float, Float, String) -> Unit = { _, _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
@@ -368,6 +371,9 @@ fun SmartHubScreen(
             HubSection.REMOTE -> smartHubRemoteControlSection(
                 currentDeviceId = currentDeviceId,
                 currentDeviceName = currentDeviceName,
+                isScreenSharingLocally = isScreenSharingLocally,
+                onStartLocalScreenShare = onStartLocalScreenShare,
+                onStopLocalScreenShare = onStopLocalScreenShare,
                 onSendCommand = onSendRemoteCommand
             )
         }

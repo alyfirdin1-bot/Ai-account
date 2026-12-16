@@ -22,8 +22,10 @@ object RemoteControlExecutor {
 
         when (action) {
             "TAP" -> {
-                val absX = x * screenW
-                val absY = y * screenH
+                val safeX = x.coerceIn(0.01f, 0.99f)
+                val safeY = y.coerceIn(0.01f, 0.99f)
+                val absX = safeX * screenW
+                val absY = safeY * screenH
                 val path = Path().apply { moveTo(absX, absY) }
                 val stroke = GestureDescription.StrokeDescription(path, 0L, 80L)
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
@@ -31,17 +33,17 @@ object RemoteControlExecutor {
                 Log.d(TAG, "Remote TAP at ($absX, $absY)")
             }
             "SWIPE" -> {
-                val startX = x * screenW
-                val startY = y * screenH
+                val startX = x.coerceIn(0.01f, 0.99f) * screenW
+                val startY = y.coerceIn(0.01f, 0.99f) * screenH
                 val parts = extraText?.split(",")
-                val endX = parts?.getOrNull(0)?.toFloatOrNull()?.let { it * screenW } ?: (startX)
-                val endY = parts?.getOrNull(1)?.toFloatOrNull()?.let { it * screenH } ?: (startY - 300f)
+                val endX = parts?.getOrNull(0)?.toFloatOrNull()?.coerceIn(0.01f, 0.99f)?.let { it * screenW } ?: startX
+                val endY = parts?.getOrNull(1)?.toFloatOrNull()?.coerceIn(0.01f, 0.99f)?.let { it * screenH } ?: (startY - 300f).coerceIn(10f, screenH - 10f)
 
                 val path = Path().apply {
                     moveTo(startX, startY)
                     lineTo(endX, endY)
                 }
-                val stroke = GestureDescription.StrokeDescription(path, 0L, 250L)
+                val stroke = GestureDescription.StrokeDescription(path, 0L, 260L)
                 val gesture = GestureDescription.Builder().addStroke(stroke).build()
                 service.dispatchGesture(gesture, null, null)
                 Log.d(TAG, "Remote SWIPE from ($startX, $startY) to ($endX, $endY)")

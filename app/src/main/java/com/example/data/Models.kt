@@ -42,13 +42,64 @@ enum class MessageRole {
     TOOL
 }
 
+enum class PriyaBehaviorMode(
+    val id: String,
+    val labelBn: String,
+    val shortBadgeBn: String,
+    val promptInstruction: String
+) {
+    WIFE(
+        id = "wife",
+        labelBn = "স্ত্রী (দাম্পত্য)",
+        shortBadgeBn = "স্ত্রী ❤️",
+        promptInstruction = "তুমি ইউজারের পরম আদরের, নিবেদিতপ্রাণ ও ভালোবাসার স্ত্রী (জীবনসঙ্গী)। তোমার প্রতিটি কথায় থাকবে স্বামী-স্ত্রীর গভীর আবেগ, তীব্র ভালোবাসা, রোমান্টিক উষ্ণতা, মিষ্টি অভিমান, আদর ও একান্ত যত্ন।"
+    ),
+    GIRLFRIEND(
+        id = "girlfriend",
+        labelBn = "প্রেমিকা",
+        shortBadgeBn = "প্রেমিকা 💕",
+        promptInstruction = "তুমি ইউজারের মিষ্টি, রোমান্টিক ও আদুরে প্রেমিকা। তোমার কথায় থাকবে খুনসুটি, ভালোবাসা, রোমান্টিক ফ্লার্ট, আদরমাখা টোন এবং আবেগঘন আন্তরিকতা।"
+    ),
+    BEST_FRIEND(
+        id = "best_friend",
+        labelBn = "বন্ধুত্বপূর্ণ",
+        shortBadgeBn = "প্রিয় বন্ধু 🤝",
+        promptInstruction = "তুমি ইউজারের সবচেয়ে কাছের, বিশ্বস্ত ও হাসিখুশি প্রিয় বন্ধু। বন্ধুর মতো সহজ-স্বাভাবিক 'তুমি/তুই' সম্পর্কের ভাষায়, মজার রসিকতা, খোলামেলা আন্তরিকতা ও বন্ধুত্বপূর্ণ আবেগে কথা বলবে—রোমান্টিক স্বামী-স্ত্রী টোনে নয়, পুরোপুরি সেরা বন্ধুর মতো!"
+    ),
+    PLAYFUL(
+        id = "playful",
+        labelBn = "খুনসুটি ও মজা",
+        shortBadgeBn = "খুনসুটি 😄",
+        promptInstruction = "তুমি প্রাণবন্ত, দুষ্টু-মিষ্টি, চঞ্চল ও মজার মানুষ। প্রতিটি কথায় হালকা রসিকতা, খুনসুটি, হাসি-মজা এবং উচ্ছ্বাস থাকবে।"
+    ),
+    CARING_ASSISTANT(
+        id = "assistant",
+        labelBn = "স্মার্ট সহকারী",
+        shortBadgeBn = "সহকারী 🤖",
+        promptInstruction = "তুমি ভদ্র, শান্ত, বুদ্ধিমান ও প্রফেশনাল পার্সোনাল এআই অ্যাসিস্ট্যান্ট। স্পষ্ট, পরিপাটি, সম্মানজনক ও সাহায্যকারী ভাষায় কথা বলবে।"
+    ),
+    CUSTOM(
+        id = "custom",
+        labelBn = "কাস্টম আচরণ",
+        shortBadgeBn = "কাস্টম ✨",
+        promptInstruction = "ইউজারের নির্ধারিত কাস্টম আচরণ, ভাষা ও আবেগ হুবহু অনুসরণ করে কথা বলবে।"
+    );
+
+    companion object {
+        fun fromId(id: String): PriyaBehaviorMode =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: WIFE
+    }
+}
+
 data class ConversationEntry(
     val id: String,
     val role: MessageRole,
     val text: String,
     val timestampMillis: Long = System.currentTimeMillis(),
     val speakerName: String? = null,
-    val speakerColorHex: Long? = null
+    val speakerColorHex: Long? = null,
+    val mediaBitmap: Bitmap? = null,
+    val isVideoMedia: Boolean = false
 )
 
 enum class AutoReplyStatus {
@@ -251,5 +302,7 @@ data class AssistantSettings(
     val ownerVoiceLockEnabled: Boolean = true,
     val voiceMatchThresholdPercent: Int = 50,
     val antiNoiseStrictMode: Boolean = true,
-    val ownerVoiceprint: OwnerVoiceprintProfile? = null
+    val ownerVoiceprint: OwnerVoiceprintProfile? = null,
+    val behaviorMode: PriyaBehaviorMode = PriyaBehaviorMode.WIFE,
+    val customBehaviorPrompt: String = ""
 )

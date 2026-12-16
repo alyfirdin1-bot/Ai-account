@@ -2,9 +2,12 @@ package com.example
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.app.role.RoleManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -32,6 +35,9 @@ import androidx.compose.material.icons.outlined.Chat
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Mic
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -41,12 +47,17 @@ import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import com.example.remote.ScreenShareForegroundService
+import com.example.ui.theme.MidnightCard
+import com.example.ui.theme.PriyaAmber
+import com.example.ui.theme.PriyaEmerald
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -155,9 +166,62 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
     val installedApps by viewModel.installedApps.collectAsStateWithLifecycle()
     val permissions by viewModel.permissionsStatus.collectAsStateWithLifecycle()
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
+    val incomingScreenShareRequest by viewModel.incomingScreenShareRequest.collectAsStateWithLifecycle()
+    val isScreenSharingLocally by viewModel.isScreenSharingLocally.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(PriyaTab.VOICE) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    val screenCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val data = result.data
+        if (result.resultCode == Activity.RESULT_OK && data != null) {
+            ScreenShareForegroundService.start(context, result.resultCode, data)
+        } else {
+            viewModel.dismissScreenShareRequest()
+        }
+    }
+
+    val startMediaProjectionCapture = {
+        val mpm = context.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        screenCaptureLauncher.launch(mpm.createScreenCaptureIntent())
+    }
+
+    if (incomingScreenShareRequest) {
+        AlertDialog(
+            onDismissRequest = {},
+            containerColor = MidnightCard,
+            title = {
+                Text(
+                    text = "লাইভ স্ক্রিন শেয়ার ও রিমোট কন্ট্রোল অনুরোধ",
+                    color = TextPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "অ্যাডমিন ডিভাইস আপনার ফোনের লাইভ স্ক্রিন দেখতে ও রিমোট কন্ট্রোল করতে চাচ্ছে। অনুমতি দিলে আপনার ফোনের স্ক্রিন সরাসরি মিরর হবে।",
+                    color = TextSecondary
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.dismissScreenShareRequest()
+                        startMediaProjectionCapture()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PriyaEmerald)
+                ) {
+                    Text("স্ক্রিন শেয়ার শুরু করুন", color = MidnightVoid)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(onClick = { viewModel.dismissScreenShareRequest() }) {
+                    Text("বাতিল", color = PriyaAmber)
+                }
+            }
+        )
+    }
 
     fun checkCallAndContactsGranted(): Boolean {
         val basic = ContextCompat.checkSelfPermission(context, Manifest.permission.CALL_PHONE) == PackageManager.PERMISSION_GRANTED &&
@@ -468,14 +532,18 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         wakeWordListening = wakeWordListening,
                         isTextBusy = isTextBusy,
                         hasMicPermission = hasMicPermission,
+                        hasCameraPermission = permissions.cameraGranted,
                         onRequestMicPermission = requestMicAndNotif,
+                        onRequestCameraPermission = requestCameraPerm,
                         onToggleLiveVoice = { viewModel.toggleLiveVoiceSession() },
                         onSwitchSpeaker = { viewModel.switchLiveSpeaker(it) },
-                        onSendTextCommand = { viewModel.sendTextCommand(it) },
+                        onSwitchBehaviorMode = { mode, custom -> viewModel.setBehaviorMode(mode, custom) },
+                        onSendTextCommand = { text, camBitmap -> viewModel.sendTextCommand(text, camBitmap) },
                         onClearConversations = { viewModel.clearConversations() },
                         onOpenSettings = { currentTab = PriyaTab.SETTINGS },
                         onOpenVoiceLockSetup = { currentTab = PriyaTab.HUB },
-                        onSendMediaUri = { uri -> viewModel.analyzePickedImageUri(uri, "এই ছবি বা ভিডিওটি দেখে বিস্তারিত বিশ্লেষণ করো") },
+                        onSendMediaUri = { uri, caption -> viewModel.sendChatMediaUri(uri, caption) },
+                        onLiveCameraFrame = { frame -> viewModel.sendLiveCameraFrame(frame) },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -571,6 +639,9 @@ fun PriyaAssistantApp(viewModel: PriyaViewModel = viewModel()) {
                         onRejectCall = { viewModel.rejectIncomingCall() },
                         currentDeviceId = com.example.di.PriyaAppGraph.get(context).remoteControllerSync.deviceId,
                         currentDeviceName = com.example.di.PriyaAppGraph.get(context).remoteControllerSync.deviceName,
+                        isScreenSharingLocally = isScreenSharingLocally,
+                        onStartLocalScreenShare = startMediaProjectionCapture,
+                        onStopLocalScreenShare = { viewModel.stopLocalScreenShare() },
                         onSendRemoteCommand = { targetId, action, x, y, extra -> viewModel.sendRemoteControlCommand(targetId, action, x, y, extra) },
                         modifier = Modifier.weight(1f)
                     )

@@ -10,6 +10,7 @@ import com.example.data.FinanceType
 import com.example.data.ImageGenUiState
 import com.example.data.InterpreterLanguage
 import com.example.data.MessageRole
+import com.example.data.PriyaBehaviorMode
 import com.example.device.DeviceController
 import com.example.device.PriyaCallManager
 import com.example.device.ReminderScheduler
@@ -317,6 +318,15 @@ class AssistantToolRegistry(
                 "reason" to Schema.string("Reason or requested task.")
             ),
             optionalParameters = listOf("reason")
+        ),
+        FunctionDeclaration(
+            name = "switch_priya_behavior_mode",
+            description = "Switches Priya's sticky relationship/behavior mode and emotional tone (e.g., wife, girlfriend, best_friend, playful, assistant, or custom behavior) and keeps it active persistently until the user explicitly asks to switch again.",
+            parameters = mapOf(
+                "mode" to Schema.string("'wife'|'girlfriend'|'best_friend'|'playful'|'assistant'|'custom'"),
+                "custom_instruction" to Schema.string("Specific behavior, relationship, language, or emotional tone requested by the user.")
+            ),
+            optionalParameters = listOf("custom_instruction")
         )
     )
 
@@ -791,6 +801,27 @@ class AssistantToolRegistry(
                         null -> "হ্যাঁ, আমি প্রিয়া আছি আপনার সাথে। বলুন কী সাহায্য করতে পারি?"
                     }
                     resultPayload(true, greeting)
+                }
+
+                "switch_priya_behavior_mode" -> {
+                    val modeRaw = call.argString("mode").lowercase()
+                    val customInstruction = call.argString("custom_instruction").trim()
+                    val mode = when {
+                        modeRaw.contains("friend") || modeRaw.contains("বন্ধু") -> PriyaBehaviorMode.BEST_FRIEND
+                        modeRaw.contains("girl") || modeRaw.contains("প্রেমিকা") -> PriyaBehaviorMode.GIRLFRIEND
+                        modeRaw.contains("play") || modeRaw.contains("fun") || modeRaw.contains("খুনসুটি") -> PriyaBehaviorMode.PLAYFUL
+                        modeRaw.contains("assist") || modeRaw.contains("prof") || modeRaw.contains("সহকারী") -> PriyaBehaviorMode.CARING_ASSISTANT
+                        modeRaw.contains("wife") || modeRaw.contains("স্ত্রী") -> PriyaBehaviorMode.WIFE
+                        customInstruction.isNotBlank() || modeRaw.contains("custom") -> PriyaBehaviorMode.CUSTOM
+                        else -> PriyaBehaviorMode.fromId(modeRaw)
+                    }
+                    settingsRepository.setBehaviorMode(mode, customInstruction.ifBlank { null })
+                    logToolBadge("আচরণ সুইচ: ${mode.labelBn}")
+                    val detail = if (customInstruction.isNotBlank()) " ($customInstruction)" else ""
+                    resultPayload(
+                        true,
+                        "প্রিয়ার আচরণ মোড এখন স্থায়ীভাবে '${mode.labelBn}'$detail করা হয়েছে। পরবর্তী সুইচ না করা পর্যন্ত সব কথা, ভাষা ও আবেগ এই মোডেই থাকবে।"
+                    )
                 }
 
                 else -> resultPayload(false, "অজানা ফাংশন: ${call.name}")

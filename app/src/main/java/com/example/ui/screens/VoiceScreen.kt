@@ -1,5 +1,10 @@
 package com.example.ui.screens
 
+import android.graphics.Bitmap
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -22,6 +27,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,10 +40,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.PickVisualMediaRequest
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -45,13 +47,17 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.PlayCircleFilled
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.VerifiedUser
-import com.example.device.PriyaSpeechAnnouncer
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -61,6 +67,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -73,8 +80,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -89,7 +98,11 @@ import com.example.data.AssistantSettings
 import com.example.data.ConversationEntry
 import com.example.data.LiveVoiceState
 import com.example.data.MessageRole
+import com.example.data.PriyaBehaviorMode
 import com.example.data.VoiceGateStatus
+import com.example.device.PriyaSpeechAnnouncer
+import com.example.ui.components.PriyaAnimeAvatarView
+import com.example.ui.components.PriyaLiveCameraPreview
 import com.example.ui.theme.MidnightCard
 import com.example.ui.theme.MidnightOutline
 import com.example.ui.theme.MidnightSurfaceVariant
@@ -102,7 +115,6 @@ import com.example.ui.theme.PriyaTeal
 import com.example.ui.theme.PriyaTealDeep
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
-import com.example.ui.components.PriyaAnimeAvatarView
 
 @Composable
 fun VoiceScreen(
@@ -115,50 +127,134 @@ fun VoiceScreen(
     wakeWordListening: Boolean,
     isTextBusy: Boolean,
     hasMicPermission: Boolean,
+    hasCameraPermission: Boolean = false,
     onRequestMicPermission: () -> Unit,
+    onRequestCameraPermission: () -> Unit = {},
     onToggleLiveVoice: () -> Unit,
     onSwitchSpeaker: (AiSquadAgent?) -> Unit,
-    onSendTextCommand: (String) -> Unit,
+    onSwitchBehaviorMode: (PriyaBehaviorMode, String) -> Unit = { _, _ -> },
+    onSendTextCommand: (String, Bitmap?) -> Unit,
     onClearConversations: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenVoiceLockSetup: () -> Unit,
-    onSendMediaUri: (Uri) -> Unit = {},
+    onSendMediaUri: (Uri, String) -> Unit = { _, _ -> },
+    onLiveCameraFrame: (Bitmap) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
+    var liveCameraActive by remember { mutableStateOf(false) }
+    var pendingEnableCameraAfterPerm by remember { mutableStateOf(false) }
+    var useFrontCamera by remember { mutableStateOf(false) }
+    var latestCameraFrame by remember { mutableStateOf<Bitmap?>(null) }
+    var showCustomBehaviorDialog by remember { mutableStateOf(false) }
+    var customBehaviorInput by remember(settings.customBehaviorPrompt) {
+        mutableStateOf(settings.customBehaviorPrompt)
+    }
+
     val listState = rememberLazyListState()
-    val context = androidx.compose.ui.platform.LocalContext.current
+    val context = LocalContext.current
     val speechAnnouncer = remember { PriyaSpeechAnnouncer(context) }
+    var lastSpokenId by remember { mutableStateOf<String?>(null) }
 
     val galleryPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            onSendMediaUri(uri)
+            val caption = inputText.trim()
+            inputText = ""
+            onSendMediaUri(uri, caption)
         }
     }
 
-    LaunchedEffect(conversations.size) {
+    LaunchedEffect(hasCameraPermission) {
+        if (hasCameraPermission && pendingEnableCameraAfterPerm) {
+            pendingEnableCameraAfterPerm = false
+            liveCameraActive = true
+        }
+    }
+
+    LaunchedEffect(conversations.size, conversations.lastOrNull()?.text, isTextBusy, liveState) {
         if (conversations.isNotEmpty()) {
             listState.animateScrollToItem(conversations.lastIndex)
             val last = conversations.last()
-            if (last.role == MessageRole.PRIYA) {
+            val canSpeakTts = !isTextBusy &&
+                (liveState is LiveVoiceState.Idle || liveState is LiveVoiceState.Error)
+            if (canSpeakTts && last.role == MessageRole.PRIYA && last.id != lastSpokenId && last.text.isNotBlank()) {
+                lastSpokenId = last.id
                 speechAnnouncer.speak(last.text)
             }
         }
     }
 
+    if (showCustomBehaviorDialog) {
+        AlertDialog(
+            onDismissRequest = { showCustomBehaviorDialog = false },
+            containerColor = MidnightCard,
+            title = {
+                Text(
+                    text = "প্রিয়ার কাস্টম আচরণ সেট করুন",
+                    color = TextPrimary,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "আপনি প্রিয়াকে যেমন আচরণ করতে বলবেন (যেমন: সেরা বন্ধুর মতো তুই করে কথা বলো, কিংবা কোনো নির্দিষ্ট আবেগ), সে স্থায়ীভাবে সেই আচরণেই থাকবে।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = customBehaviorInput,
+                        onValueChange = { customBehaviorInput = it },
+                        placeholder = {
+                            Text("যেমন: একদম কাছের বন্ধুর মতো মজা করে কথা বলো", color = TextSecondary)
+                        },
+                        minLines = 2,
+                        maxLines = 4,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PriyaTeal,
+                            unfocusedBorderColor = MidnightOutline,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("custom_behavior_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val clean = customBehaviorInput.trim()
+                        if (clean.isNotEmpty()) {
+                            onSwitchBehaviorMode(PriyaBehaviorMode.CUSTOM, clean)
+                        }
+                        showCustomBehaviorDialog = false
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PriyaTeal, contentColor = MidnightVoid),
+                    modifier = Modifier.testTag("save_custom_behavior_button")
+                ) {
+                    Text("সুইচ ও সেভ করুন")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomBehaviorDialog = false }) {
+                    Text("বাতিল", color = TextSecondary)
+                }
+            }
+        )
+    }
+
     val quickCommands = remember {
         listOf(
-            "আরিয়ানকে কোড লিখতে বলো",
-            "মায়াকে একটি কবিতা লিখতে বলো",
-            "এআই টাস্ক বক্সের কাজ দেখাও",
+            "বন্ধুর মতো কথা বলো",
+            "স্ত্রীর মতো আবেগে কথা বলো",
             "ইউটিউবে বাংলা গান সার্চ করো",
             "স্ক্রিনে কী আছে দেখো",
-            "এই অ্যাপ থেকে বের হও",
             "ফ্ল্যাশলাইট জ্বালাও",
-            "সাম্প্রতিক মেসেজ পড়ো",
-            "হোয়াটসঅ্যাপ লক করে দাও"
+            "সাম্প্রতিক মেসেজ পড়ো"
         )
     }
 
@@ -177,7 +273,7 @@ fun VoiceScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp, bottom = 10.dp),
+                    .padding(top = 6.dp, bottom = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -189,16 +285,16 @@ fun VoiceScreen(
                         .testTag("voice_badge_chip")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Filled.GraphicEq,
                             contentDescription = "সক্রিয় কণ্ঠস্বর",
                             tint = PriyaTeal,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = "কণ্ঠ: ${settings.voice.id}",
                             style = MaterialTheme.typography.labelMedium,
@@ -219,7 +315,7 @@ fun VoiceScreen(
                         .testTag("voice_lock_badge_chip")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
@@ -242,7 +338,7 @@ fun VoiceScreen(
                     color = if (wakeWordListening) PriyaTealDeep.copy(alpha = 0.35f) else MidnightSurfaceVariant
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -257,12 +353,12 @@ fun VoiceScreen(
                                     }
                                 )
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = when {
                                 wakeWordListening -> "\"${settings.wakeWordPhrase}\" শুনছে"
-                                wakeWordServiceRunning -> "ব্যাকগ্রাউন্ড সক্রিয়"
-                                else -> "ওয়েক ওয়ার্ড বন্ধ"
+                                wakeWordServiceRunning -> "সক্রিয়"
+                                else -> "অফ"
                             },
                             style = MaterialTheme.typography.labelMedium,
                             color = TextPrimary,
@@ -273,26 +369,68 @@ fun VoiceScreen(
                 }
             }
 
-            // Hero Acoustic Orb Card
-            LiveVoiceHeroCard(
-                settings = settings,
-                liveState = liveState,
-                voiceGateStatus = voiceGateStatus,
-                hasMicPermission = hasMicPermission,
-                onOrbClick = {
-                    if (!hasMicPermission) onRequestMicPermission() else onToggleLiveVoice()
-                }
-            )
+            // Live Camera Preview OR Full Hero Acoustic Orb
+            if (liveCameraActive && hasCameraPermission) {
+                CompactLiveVoiceBar(
+                    liveState = liveState,
+                    hasMicPermission = hasMicPermission,
+                    onMicClick = {
+                        if (!hasMicPermission) onRequestMicPermission() else onToggleLiveVoice()
+                    }
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                PriyaLiveCameraPreview(
+                    useFrontCamera = useFrontCamera,
+                    onToggleFacing = { useFrontCamera = !useFrontCamera },
+                    onClose = {
+                        liveCameraActive = false
+                        latestCameraFrame = null
+                    },
+                    onFrameCaptured = { frame ->
+                        latestCameraFrame = frame
+                        onLiveCameraFrame(frame)
+                    },
+                    onAskPriyaNow = {
+                        val frame = latestCameraFrame
+                        if (frame != null && !isTextBusy) {
+                            onSendTextCommand(
+                                inputText.trim().ifEmpty { "আমার লাইভ ক্যামেরায় এখন কী দেখছ তা স্পষ্ট করে বলো" },
+                                frame
+                            )
+                            inputText = ""
+                        }
+                    }
+                )
+            } else {
+                LiveVoiceHeroCard(
+                    settings = settings,
+                    liveState = liveState,
+                    voiceGateStatus = voiceGateStatus,
+                    hasMicPermission = hasMicPermission,
+                    onOrbClick = {
+                        if (!hasMicPermission) onRequestMicPermission() else onToggleLiveVoice()
+                    }
+                )
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
 
-            // Live Squad Speaker Switcher Bar
-            LiveSquadSpeakerBar(
+            // Sticky Behavior Mode + Live Speaker Switcher Bar
+            BehaviorAndSpeakerBar(
+                activeBehaviorMode = settings.behaviorMode,
+                customBehaviorPrompt = settings.customBehaviorPrompt,
                 activeSquadSpeaker = activeSquadSpeaker,
+                onSelectBehaviorMode = { mode ->
+                    if (mode == PriyaBehaviorMode.CUSTOM) {
+                        showCustomBehaviorDialog = true
+                    } else {
+                        onSwitchBehaviorMode(mode, "")
+                    }
+                },
                 onSwitchSpeaker = onSwitchSpeaker
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Quick Voice Command Suggestions
             Row(
@@ -303,7 +441,7 @@ fun VoiceScreen(
             ) {
                 quickCommands.forEachIndexed { idx, cmd ->
                     AssistChip(
-                        onClick = { onSendTextCommand(cmd) },
+                        onClick = { onSendTextCommand(cmd, if (liveCameraActive) latestCameraFrame else null) },
                         label = {
                             Text(
                                 text = cmd,
@@ -329,7 +467,7 @@ fun VoiceScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             // Conversation Header
             Row(
@@ -362,12 +500,15 @@ fun VoiceScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth(),
-                contentPadding = PaddingValues(vertical = 8.dp),
+                contentPadding = PaddingValues(vertical = 6.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (conversations.isEmpty()) {
                     item {
-                        EmptyConversationHint(wakePhrase = settings.wakeWordPhrase)
+                        EmptyConversationHint(
+                            wakePhrase = settings.wakeWordPhrase,
+                            behaviorLabel = settings.behaviorMode.labelBn
+                        )
                     }
                 } else {
                     items(conversations, key = { it.id }) { entry ->
@@ -376,13 +517,13 @@ fun VoiceScreen(
                 }
             }
 
-            // Text Command Input Bar
+            // Text + Media + Live Camera Command Input Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 IconButton(
                     onClick = {
@@ -390,12 +531,36 @@ fun VoiceScreen(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
                         )
                     },
-                    modifier = Modifier.minimumInteractiveComponentSize().testTag("attach_gallery_button")
+                    enabled = !isTextBusy,
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("attach_gallery_button")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.PhotoLibrary,
                         contentDescription = "গ্যালারি থেকে ছবি বা ভিডিও পাঠান",
-                        tint = PriyaTeal
+                        tint = if (isTextBusy) TextSecondary else PriyaTeal
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        if (!hasCameraPermission) {
+                            pendingEnableCameraAfterPerm = true
+                            onRequestCameraPermission()
+                        } else {
+                            liveCameraActive = !liveCameraActive
+                            if (!liveCameraActive) latestCameraFrame = null
+                        }
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("toggle_live_camera_button")
+                ) {
+                    Icon(
+                        imageVector = if (liveCameraActive) Icons.Filled.VideocamOff else Icons.Filled.Videocam,
+                        contentDescription = if (liveCameraActive) "লাইভ ক্যামেরা বন্ধ করুন" else "লাইভ ক্যামেরা চালু করুন",
+                        tint = if (liveCameraActive) PriyaRose else PriyaAmber
                     )
                 }
 
@@ -404,9 +569,11 @@ fun VoiceScreen(
                     onValueChange = { inputText = it },
                     placeholder = {
                         Text(
-                            text = "প্রিয়াকে বাংলায় বা ইংরেজিতে লিখুন...",
+                            text = if (liveCameraActive) "ক্যামেরা নিয়ে প্রিয়াকে লিখুন..." else "প্রিয়াকে বাংলায় লিখুন...",
                             style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     },
                     singleLine = true,
@@ -422,8 +589,8 @@ fun VoiceScreen(
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(
                         onSend = {
-                            if (inputText.isNotBlank() && !isTextBusy) {
-                                onSendTextCommand(inputText)
+                            if ((inputText.isNotBlank() || (liveCameraActive && latestCameraFrame != null)) && !isTextBusy) {
+                                onSendTextCommand(inputText, if (liveCameraActive) latestCameraFrame else null)
                                 inputText = ""
                             }
                         }
@@ -433,14 +600,15 @@ fun VoiceScreen(
                         .testTag("command_text_input")
                 )
 
+                val canSend = !isTextBusy && (inputText.isNotBlank() || (liveCameraActive && latestCameraFrame != null))
                 Surface(
                     shape = CircleShape,
-                    color = if (inputText.isNotBlank() && !isTextBusy) PriyaTeal else MidnightSurfaceVariant,
+                    color = if (canSend) PriyaTeal else MidnightSurfaceVariant,
                     modifier = Modifier
-                        .size(50.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
-                        .clickable(enabled = inputText.isNotBlank() && !isTextBusy) {
-                            onSendTextCommand(inputText)
+                        .clickable(enabled = canSend) {
+                            onSendTextCommand(inputText, if (liveCameraActive) latestCameraFrame else null)
                             inputText = ""
                         }
                         .testTag("send_command_button")
@@ -449,11 +617,66 @@ fun VoiceScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
                             contentDescription = "কমান্ড পাঠান",
-                            tint = if (inputText.isNotBlank() && !isTextBusy) MidnightVoid else TextSecondary
+                            tint = if (canSend) MidnightVoid else TextSecondary
                         )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CompactLiveVoiceBar(
+    liveState: LiveVoiceState,
+    hasMicPermission: Boolean,
+    onMicClick: () -> Unit
+) {
+    val isLive = liveState !is LiveVoiceState.Idle && liveState !is LiveVoiceState.Error
+    val statusText = when (liveState) {
+        LiveVoiceState.Idle -> if (hasMicPermission) "লাইভ কথা বলতে ট্যাপ করুন (ক্যামেরা প্রিয়া দেখবে)" else "মাইক পারমিশন দিন"
+        LiveVoiceState.Connecting -> "Gemini Live কানেক্ট হচ্ছে..."
+        LiveVoiceState.Listening -> "প্রিয়া শুনছে ও লাইভ ক্যামেরা দেখছে..."
+        LiveVoiceState.Speaking -> "প্রিয়া উত্তর দিচ্ছে..."
+        is LiveVoiceState.ProcessingTool -> liveState.toolLabelBn
+        is LiveVoiceState.Error -> liveState.message
+    }
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MidnightCard,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, if (isLive) PriyaTeal else MidnightOutline, RoundedCornerShape(18.dp))
+            .clickable { onMicClick() }
+            .testTag("compact_live_voice_bar")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = if (isLive) PriyaRose else PriyaTeal,
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isLive) Icons.Filled.Stop else Icons.Filled.Mic,
+                        contentDescription = if (isLive) "ভয়েস বন্ধ করুন" else "ভয়েস চালু করুন",
+                        tint = MidnightVoid,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Text(
+                text = statusText,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (liveState is LiveVoiceState.Error) PriyaRose else TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }
@@ -499,9 +722,9 @@ private fun LiveVoiceHeroCard(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(210.dp)
-            .clip(RoundedCornerShape(28.dp))
-            .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(28.dp))
+            .height(190.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(24.dp))
     ) {
         Image(
             painter = painterResource(id = R.drawable.img_priya_hero_orb_1796737999697),
@@ -525,15 +748,14 @@ private fun LiveVoiceHeroCard(
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(14.dp),
+                .padding(12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Live Anime Character Avatar in place of the microphone with acoustic aura and mic badge
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
-                    .size(116.dp)
+                    .size(106.dp)
                     .clickable { onOrbClick() }
                     .testTag("live_mic_button")
             ) {
@@ -555,13 +777,13 @@ private fun LiveVoiceHeroCard(
 
                 PriyaAnimeAvatarView(
                     liveState = liveState,
-                    size = 98.dp,
+                    size = 90.dp,
                     showMicBadge = true,
                     hasMicPermission = hasMicPermission
                 )
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Text(
                 text = statusTitle,
@@ -578,13 +800,13 @@ private fun LiveVoiceHeroCard(
                 val enrolledRating = settings.ownerVoiceprint?.benchmarkRatingPercent ?: settings.voiceMatchThresholdPercent
                 val (gateText, gateColor) = when {
                     lockActive && voiceGateStatus.isOwnerMatched ->
-                        "✓ আপনার কণ্ঠ রেটিং: ${voiceGateStatus.similarityPercent}% (সেভ রেটিং $enrolledRating% পাস করেছে)" to PriyaEmerald
+                        "✓ কণ্ঠ মিলেছে (${voiceGateStatus.similarityPercent}%)" to PriyaEmerald
                     lockActive && voiceGateStatus.similarityPercent in 1 until enrolledRating ->
-                        "⊘ কণ্ঠ রেটিং: ${voiceGateStatus.similarityPercent}% ($enrolledRating%-এর নিচে থাকায় ব্লক)" to PriyaRose
+                        "⊘ কণ্ঠ ${voiceGateStatus.similarityPercent}% ($enrolledRating%-এর নিচে)" to PriyaRose
                     voiceGateStatus.isNoiseBlocked ->
                         "⊘ ব্যাকগ্রাউন্ড নয়েজ ফিল্টার হয়েছে" to PriyaAmber
                     lockActive ->
-                        "ভয়েস লক চালু • সেভ রেটিং ($enrolledRating%) এর ওপরে গেলেই প্রিয়া শুনবে" to PriyaTeal
+                        "ভয়েস লক চালু ($enrolledRating%+)" to PriyaTeal
                     else ->
                         "Barge-in সক্রিয় • যেকোনো সময় কথা বলুন" to PriyaTeal
                 }
@@ -596,9 +818,6 @@ private fun LiveVoiceHeroCard(
                 )
             }
         }
-
-
-
     }
 }
 
@@ -650,12 +869,59 @@ private fun ConversationBubble(entry: ConversationEntry) {
                     color = PriyaTealDeep,
                     modifier = Modifier.widthIn(max = 300.dp)
                 ) {
-                    Text(
-                        text = entry.text,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = TextPrimary,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
-                    )
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        entry.mediaBitmap?.let { bmp ->
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 170.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                            ) {
+                                Image(
+                                    bitmap = bmp.asImageBitmap(),
+                                    contentDescription = if (entry.isVideoMedia) "পাঠানো ভিডিও" else "পাঠানো ছবি",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                if (entry.isVideoMedia) {
+                                    Surface(
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MidnightVoid.copy(alpha = 0.72f),
+                                        modifier = Modifier
+                                            .align(Alignment.Center)
+                                            .padding(4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.PlayCircleFilled,
+                                                contentDescription = "ভিডিও",
+                                                tint = PriyaAmber,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(
+                                                text = "ভিডিও",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+                        if (entry.text.isNotBlank()) {
+                            Text(
+                                text = entry.text,
+                                style = MaterialTheme.typography.bodyLarge,
+                                color = TextPrimary,
+                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -695,8 +961,11 @@ private fun ConversationBubble(entry: ConversationEntry) {
 }
 
 @Composable
-private fun LiveSquadSpeakerBar(
+private fun BehaviorAndSpeakerBar(
+    activeBehaviorMode: PriyaBehaviorMode,
+    customBehaviorPrompt: String,
     activeSquadSpeaker: AiSquadAgent?,
+    onSelectBehaviorMode: (PriyaBehaviorMode) -> Unit,
     onSwitchSpeaker: (AiSquadAgent?) -> Unit
 ) {
     Surface(
@@ -713,27 +982,31 @@ private fun LiveSquadSpeakerBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "লাইভ ভয়েস স্পিকার:",
+                    text = "আচরণ মোড (স্থায়ী):",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Bold,
                     color = TextSecondary,
-                    modifier = Modifier.padding(start = 4.dp)
+                    modifier = Modifier.padding(start = 2.dp)
                 )
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = (activeSquadSpeaker?.composeColor ?: PriyaTeal).copy(alpha = 0.15f)
+                    color = PriyaAmber.copy(alpha = 0.16f)
                 ) {
                     Text(
-                        text = activeSquadSpeaker?.let { "${it.nameBn} (${it.roleTitleBn})" } ?: "প্রিয়া (প্রধান অ্যাসিস্ট্যান্ট)",
+                        text = if (activeBehaviorMode == PriyaBehaviorMode.CUSTOM && customBehaviorPrompt.isNotBlank()) {
+                            "✨ ${customBehaviorPrompt.take(22)}"
+                        } else {
+                            activeBehaviorMode.shortBadgeBn
+                        },
                         style = MaterialTheme.typography.labelSmall,
-                        color = activeSquadSpeaker?.composeColor ?: PriyaTeal,
+                        color = PriyaAmber,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Row(
                 modifier = Modifier
@@ -741,11 +1014,42 @@ private fun LiveSquadSpeakerBar(
                     .horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Priya Chip
+                PriyaBehaviorMode.entries.forEach { mode ->
+                    val selected = activeBehaviorMode == mode
+                    FilterChip(
+                        selected = selected,
+                        onClick = { onSelectBehaviorMode(mode) },
+                        label = { Text(mode.shortBadgeBn, style = MaterialTheme.typography.labelMedium) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = PriyaAmber,
+                            selectedLabelColor = MidnightVoid,
+                            containerColor = MidnightSurfaceVariant,
+                            labelColor = TextPrimary
+                        ),
+                        modifier = Modifier.testTag("behavior_chip_${mode.id}")
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "স্পিকার:",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(end = 2.dp)
+                )
                 FilterChip(
                     selected = activeSquadSpeaker == null,
                     onClick = { onSwitchSpeaker(null) },
-                    label = { Text("প্রিয়া 👑") },
+                    label = { Text("প্রিয়া 👑", style = MaterialTheme.typography.labelSmall) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = PriyaTeal,
                         selectedLabelColor = MidnightVoid,
@@ -760,7 +1064,7 @@ private fun LiveSquadSpeakerBar(
                     FilterChip(
                         selected = selected,
                         onClick = { onSwitchSpeaker(agent) },
-                        label = { Text(agent.nameBn) },
+                        label = { Text(agent.nameBn, style = MaterialTheme.typography.labelSmall) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = agent.composeColor,
                             selectedLabelColor = MidnightVoid,
@@ -776,7 +1080,10 @@ private fun LiveSquadSpeakerBar(
 }
 
 @Composable
-private fun EmptyConversationHint(wakePhrase: String) {
+private fun EmptyConversationHint(
+    wakePhrase: String,
+    behaviorLabel: String
+) {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MidnightCard,
@@ -785,25 +1092,25 @@ private fun EmptyConversationHint(wakePhrase: String) {
             .border(1.dp, MidnightOutline, RoundedCornerShape(20.dp))
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
+            modifier = Modifier.padding(18.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Icon(
                 imageVector = Icons.Filled.AutoAwesome,
                 contentDescription = null,
                 tint = PriyaTeal,
-                modifier = Modifier.size(30.dp)
+                modifier = Modifier.size(28.dp)
             )
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "প্রিয়া আপনার সাথে বাংলায় কথা বলতে প্রস্তুত",
+                text = "প্রিয়া ($behaviorLabel) আপনার সাথে কথা বলতে প্রস্তুত",
                 style = MaterialTheme.typography.titleMedium,
                 color = TextPrimary,
                 textAlign = TextAlign.Center
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "উপরের মাইক্রোফোন বাটনে ট্যাপ করুন অথবা ব্যাকগ্রাউন্ডে বলুন \"$wakePhrase\"। আপনি বললেই অ্যাপ খোলা, মেসেজ রিপ্লাই, কল বা অ্যাপ লক কাজ করবে।",
+                text = "মাইক্রোফোনে কথা বলুন, নিচে থেকে ছবি/ভিডিও বা লাইভ ক্যামেরা দেখান, অথবা \"$wakePhrase\" বলুন। যে আচরণে সুইচ করবেন, প্রিয়া তাতেই স্থির থাকবে।",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
                 textAlign = TextAlign.Center

@@ -115,9 +115,11 @@ object AppStateBus {
         role: MessageRole,
         text: String,
         speakerName: String? = null,
-        speakerColorHex: Long? = null
+        speakerColorHex: Long? = null,
+        mediaBitmap: android.graphics.Bitmap? = null,
+        isVideoMedia: Boolean = false
     ) {
-        if (text.isBlank()) return
+        if (text.isBlank() && mediaBitmap == null) return
         val active = _activeSquadSpeaker.value
         val resolvedName = speakerName ?: if (role == MessageRole.PRIYA) {
             active?.let { "${it.nameBn} (${it.roleTitleBn})" } ?: "প্রিয়া"
@@ -132,7 +134,9 @@ object AppStateBus {
                 role = role,
                 text = text.trim(),
                 speakerName = resolvedName,
-                speakerColorHex = resolvedColor
+                speakerColorHex = resolvedColor,
+                mediaBitmap = mediaBitmap,
+                isVideoMedia = isVideoMedia
             )
             updated.takeLast(60)
         }

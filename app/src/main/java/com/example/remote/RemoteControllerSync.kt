@@ -8,9 +8,13 @@ import com.example.service.PriyaAccessibilityService
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.SetOptions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 private const val TAG = "RemoteControllerSync"
@@ -21,7 +25,11 @@ class RemoteControllerSync(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var commandListener: ListenerRegistration? = null
+    private var sessionListener: ListenerRegistration? = null
     private var heartbeatJob: kotlinx.coroutines.Job? = null
+
+    private val _incomingScreenShareRequest = MutableStateFlow(false)
+    val incomingScreenShareRequest: StateFlow<Boolean> = _incomingScreenShareRequest.asStateFlow()
 
     val deviceId: String by lazy {
         Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
@@ -46,7 +54,7 @@ class RemoteControllerSync(
                             "isOnline" to true,
                             "updatedAt" to FieldValue.serverTimestamp()
                         ),
-                        com.google.firebase.firestore.SetOptions.merge()
+                        SetOptions.merge()
                     )
                 } catch (e: Exception) {
                     Log.w(TAG, "Heartbeat failed", e)
@@ -55,7 +63,15 @@ class RemoteControllerSync(
             }
         }
 
-        // 2. Listen to incoming commands
+        // 2. Listen to self session document for global screen share request popup
+        sessionListener?.remove()
+        sessionListener = docRef.addSnapshotListener { snapshot, error ->
+            if (error != null || snapshot == null) return@addSnapshotListener
+            val requested = snapshot.getBoolean("screenShareRequested") == true
+            _incomingScreenShareRequest.value = requested
+        }
+
+        // 3. Listen to incoming remote commands
         commandListener?.remove()
         commandListener = docRef.collection("commands")
             .addSnapshotListener { snapshot, error ->
@@ -68,35 +84,24 @@ class RemoteControllerSync(
                 for (docChange in snapshot.documentChanges) {
                     if (docChange.type == com.google.firebase.firestore.DocumentChange.Type.ADDED) {
                         val cmd = docChange.document.toObject(RemoteCommand::class.java)
-                        
+
                         when (cmd.action) {
                             "REQUEST_SCREEN_SHARE" -> {
-                                scope.launch {
-                                    try {
-                                        docRef.update(mapOf("screenShareRequested" to true)).awaitSafely()
-                                    } catch (_: Exception) {}
-                                }
+                                _incomingScreenShareRequest.value = true
+                                setScreenShareState(requested = true, accepted = false, active = false)
                             }
                             "ACCEPT_SCREEN_SHARE" -> {
-                                scope.launch {
-                                    try {
-                                        docRef.update(mapOf("screenShareAccepted" to true, "screenShareRequested" to false)).awaitSafely()
-                                    } catch (_: Exception) {}
-                                }
+                                _incomingScreenShareRequest.value = false
+                                setScreenShareState(requested = false, accepted = true, active = true)
                             }
                             "DENY_SCREEN_SHARE" -> {
-                                scope.launch {
-                                    try {
-                                        docRef.update(mapOf("screenShareAccepted" to false, "screenShareRequested" to false)).awaitSafely()
-                                    } catch (_: Exception) {}
-                                }
+                                _incomingScreenShareRequest.value = false
+                                setScreenShareState(requested = false, accepted = false, active = false, clearFrame = true)
                             }
                             "STOP_SCREEN_SHARE" -> {
-                                scope.launch {
-                                    try {
-                                        docRef.update(mapOf("screenShareAccepted" to false, "screenShareRequested" to false, "screenFrameBase64" to "")).awaitSafely()
-                                    } catch (_: Exception) {}
-                                }
+                                _incomingScreenShareRequest.value = false
+                                ScreenShareForegroundService.stop(context)
+                                setScreenShareState(requested = false, accepted = false, active = false, clearFrame = true)
                             }
                             else -> {
                                 val service = PriyaAccessibilityService.instance
@@ -121,15 +126,78 @@ class RemoteControllerSync(
             }
     }
 
+    fun setScreenShareState(
+        requested: Boolean,
+        accepted: Boolean,
+        active: Boolean,
+        clearFrame: Boolean = false
+    ) {
+        scope.launch {
+            try {
+                val updates = mutableMapOf<String, Any>(
+                    "screenShareRequested" to requested,
+                    "screenShareAccepted" to accepted,
+                    "screenShareActive" to active,
+                    "remoteControlActive" to active,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (clearFrame) {
+                    updates["screenFrameBase64"] = ""
+                }
+                db.collection("remote_sessions").document(deviceId)
+                    .set(updates, SetOptions.merge())
+                    .awaitSafely()
+            } catch (_: Exception) {
+            }
+        }
+    }
+
+    fun pushScreenFrame(base64: String, aspectRatio: Float) {
+        scope.launch {
+            try {
+                db.collection("remote_sessions").document(deviceId)
+                    .set(
+                        mapOf(
+                            "screenFrameBase64" to base64,
+                            "screenAspectRatio" to aspectRatio,
+                            "frameTimestampMillis" to System.currentTimeMillis(),
+                            "screenShareActive" to true,
+                            "screenShareAccepted" to true,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ),
+                        SetOptions.merge()
+                    )
+            } catch (e: Exception) {
+                Log.w(TAG, "Failed to push screen frame", e)
+            }
+        }
+    }
+
+    fun dismissScreenShareRequest() {
+        _incomingScreenShareRequest.value = false
+        setScreenShareState(requested = false, accepted = false, active = false)
+    }
+
     fun stopSync() {
         heartbeatJob?.cancel()
         commandListener?.remove()
         commandListener = null
+        sessionListener?.remove()
+        sessionListener = null
+        ScreenShareForegroundService.stop(context)
 
         scope.launch {
             try {
                 db.collection("remote_sessions").document(deviceId)
-                    .update(mapOf("isOnline" to false, "screenShareAccepted" to false, "updatedAt" to FieldValue.serverTimestamp()))
+                    .update(
+                        mapOf(
+                            "isOnline" to false,
+                            "screenShareAccepted" to false,
+                            "screenShareActive" to false,
+                            "screenFrameBase64" to "",
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
             } catch (_: Exception) {
             }
         }
@@ -147,19 +215,6 @@ class RemoteControllerSync(
             timestampMillis = System.currentTimeMillis()
         )
         cmdRef.set(cmd).awaitSafely()
-    }
-
-    suspend fun updateScreenShareState(accepted: Boolean) {
-        try {
-            db.collection("remote_sessions").document(deviceId)
-                .update(
-                    mapOf(
-                        "screenShareAccepted" to accepted,
-                        "screenShareRequested" to false,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).awaitSafely()
-        } catch (_: Exception) {}
     }
 
     private suspend fun <T> com.google.android.gms.tasks.Task<T>.awaitSafely(): T? {
