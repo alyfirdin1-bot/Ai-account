@@ -172,7 +172,7 @@ class PriyaNotificationListenerService : NotificationListenerService() {
             }
             val contactAllowsAuto = matchedProfile?.autoReplyAllowed ?: true
 
-            if (!appAutoEnabled || replyAction == null || !contactAllowsAuto) {
+            if (!appAutoEnabled || !contactAllowsAuto) {
                 if (settings.autoSpeakIncomingMessages) {
                     AppStateBus.appendConversation(
                         MessageRole.PRIYA,
@@ -232,12 +232,17 @@ class PriyaNotificationListenerService : NotificationListenerService() {
                     synchronized(dedupeLock) {
                         recentSentReplies["${sbn.packageName}|${aiReply.lowercase()}"] = System.currentTimeMillis()
                     }
-                    val sendResult = graph.deviceController.sendNotificationReplyById(
-                        messageId = capturedId,
-                        replyBody = aiReply,
-                        isAutoReply = true
-                    )
-                    if (sendResult.isSuccess) {
+                    var sentOk = false
+                    if (replyAction != null) {
+                        val sendResult = graph.deviceController.sendNotificationReplyById(
+                            messageId = capturedId,
+                            replyBody = aiReply,
+                            isAutoReply = true
+                        )
+                        sentOk = sendResult.isSuccess
+                    }
+
+                    if (sentOk) {
                         AppStateBus.appendConversation(
                             MessageRole.PRIYA,
                             "$appLabel ($sender): \"$messageText\"\nঅটো-রিপ্লাই: \"$aiReply\""
@@ -246,7 +251,7 @@ class PriyaNotificationListenerService : NotificationListenerService() {
                             graph.speechAnnouncer.speak("অটো রিপ্লাই পাঠানো হয়েছে: $aiReply")
                         }
                     } else if (settings.autoSpeakIncomingMessages) {
-                        graph.speechAnnouncer.speak("রিপ্লাই পাঠানো যায়নি।")
+                        graph.speechAnnouncer.speak("রিপ্লাই পাঠানো যায়নি। অ্যাক্সেসিবিলিটি পারমিশন চেক করুন।")
                     }
                 } else {
                     AppStateBus.updateMessageStatus(capturedId, AutoReplyStatus.FAILED)
