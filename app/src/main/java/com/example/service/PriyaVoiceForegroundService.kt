@@ -66,9 +66,26 @@ class PriyaVoiceForegroundService : Service() {
 
         kotlinx.coroutines.GlobalScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             while (true) {
-                kotlinx.coroutines.delay(12_000L)
-                val isConnected = PriyaAccessibilityService.instance != null
+                kotlinx.coroutines.delay(6_000L)
+                val serviceInstance = PriyaAccessibilityService.instance
+                val isConnected = serviceInstance != null
                 AppStateBus.setAccessibilityConnected(isConnected)
+
+                if (!isConnected) {
+                    try {
+                        val expected = android.content.ComponentName(applicationContext, PriyaAccessibilityService::class.java).flattenToString()
+                        val enabledServices = android.provider.Settings.Secure.getString(
+                            contentResolver,
+                            android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+                        ).orEmpty()
+                        val isSystemEnabled = enabledServices.split(':').any { it.equals(expected, ignoreCase = true) }
+                        if (isSystemEnabled) {
+                            Log.w(TAG, "Accessibility service enabled in system settings but instance is null. Auto-recovery monitoring active...")
+                        }
+                    } catch (e: Exception) {
+                        Log.e(TAG, "Error in accessibility watchdog", e)
+                    }
+                }
             }
         }
 

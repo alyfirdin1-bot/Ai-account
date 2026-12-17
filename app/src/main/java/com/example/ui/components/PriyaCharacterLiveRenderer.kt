@@ -26,8 +26,10 @@ data class PriyaAvatarRigProfile(
     val leftEyeY: Float,
     val rightEyeX: Float,
     val rightEyeY: Float,
-    val eyeWidthRatio: Float,
-    val eyeHeightRatio: Float,
+    val leftEyeWidthRatio: Float,
+    val leftEyeHeightRatio: Float,
+    val rightEyeWidthRatio: Float,
+    val rightEyeHeightRatio: Float,
     val mouthX: Float,
     val mouthY: Float,
     val mouthWidthRatio: Float,
@@ -42,7 +44,9 @@ data class PriyaAvatarRigProfile(
     val rightHandY: Float,
     val skinPatchColor: Int,
     val eyelidColor: Int,
-    val lipContourColor: Int
+    val lipContourColor: Int,
+    val eyelidWidthFactor: Float,
+    val eyelidHeightFactor: Float
 )
 
 object PriyaCharacterLiveRenderer {
@@ -61,8 +65,10 @@ object PriyaCharacterLiveRenderer {
             leftEyeY = 0.315f,
             rightEyeX = 0.565f,
             rightEyeY = 0.306f,
-            eyeWidthRatio = 0.050f,
-            eyeHeightRatio = 0.018f,
+            leftEyeWidthRatio = 0.050f,
+            leftEyeHeightRatio = 0.018f,
+            rightEyeWidthRatio = 0.050f,
+            rightEyeHeightRatio = 0.018f,
             mouthX = 0.530f,
             mouthY = 0.354f,
             mouthWidthRatio = 0.046f,
@@ -77,7 +83,9 @@ object PriyaCharacterLiveRenderer {
             rightHandY = 0.78f,
             skinPatchColor = Color.parseColor("#F3C1AE"),
             eyelidColor = Color.parseColor("#EAC0B4"),
-            lipContourColor = Color.parseColor("#D46B65")
+            lipContourColor = Color.parseColor("#D46B65"),
+            eyelidWidthFactor = 0.62f,
+            eyelidHeightFactor = 1.55f
         )
 
         PriyaAvatarOutfit.KITCHEN_APRON -> PriyaAvatarRigProfile(
@@ -89,8 +97,10 @@ object PriyaCharacterLiveRenderer {
             leftEyeY = 0.315f,
             rightEyeX = 0.565f,
             rightEyeY = 0.306f,
-            eyeWidthRatio = 0.050f,
-            eyeHeightRatio = 0.018f,
+            leftEyeWidthRatio = 0.050f,
+            leftEyeHeightRatio = 0.018f,
+            rightEyeWidthRatio = 0.050f,
+            rightEyeHeightRatio = 0.018f,
             mouthX = 0.530f,
             mouthY = 0.354f,
             mouthWidthRatio = 0.046f,
@@ -105,7 +115,9 @@ object PriyaCharacterLiveRenderer {
             rightHandY = 0.43f,
             skinPatchColor = Color.parseColor("#F3C1AE"),
             eyelidColor = Color.parseColor("#EAC0B4"),
-            lipContourColor = Color.parseColor("#D46B65")
+            lipContourColor = Color.parseColor("#D46B65"),
+            eyelidWidthFactor = 0.62f,
+            eyelidHeightFactor = 1.55f
         )
 
         PriyaAvatarOutfit.COZY_CARDIGAN -> PriyaAvatarRigProfile(
@@ -117,8 +129,10 @@ object PriyaCharacterLiveRenderer {
             leftEyeY = 0.315f,
             rightEyeX = 0.565f,
             rightEyeY = 0.306f,
-            eyeWidthRatio = 0.050f,
-            eyeHeightRatio = 0.018f,
+            leftEyeWidthRatio = 0.050f,
+            leftEyeHeightRatio = 0.018f,
+            rightEyeWidthRatio = 0.050f,
+            rightEyeHeightRatio = 0.018f,
             mouthX = 0.530f,
             mouthY = 0.354f,
             mouthWidthRatio = 0.046f,
@@ -133,7 +147,9 @@ object PriyaCharacterLiveRenderer {
             rightHandY = 0.63f,
             skinPatchColor = Color.parseColor("#F3C1AE"),
             eyelidColor = Color.parseColor("#EAC0B4"),
-            lipContourColor = Color.parseColor("#D46B65")
+            lipContourColor = Color.parseColor("#D46B65"),
+            eyelidWidthFactor = 0.62f,
+            eyelidHeightFactor = 1.55f
         )
 
         PriyaAvatarOutfit.SKETCH_APRON -> PriyaAvatarRigProfile(
@@ -145,8 +161,10 @@ object PriyaCharacterLiveRenderer {
             leftEyeY = 0.188f,
             rightEyeX = 0.535f,
             rightEyeY = 0.178f,
-            eyeWidthRatio = 0.065f,
-            eyeHeightRatio = 0.022f,
+            leftEyeWidthRatio = 0.060f,
+            leftEyeHeightRatio = 0.020f,
+            rightEyeWidthRatio = 0.070f,
+            rightEyeHeightRatio = 0.024f,
             mouthX = 0.488f,
             mouthY = 0.230f,
             mouthWidthRatio = 0.056f,
@@ -161,7 +179,9 @@ object PriyaCharacterLiveRenderer {
             rightHandY = 0.65f,
             skinPatchColor = Color.parseColor("#F6C5AB"),
             eyelidColor = Color.parseColor("#EEC0A9"),
-            lipContourColor = Color.parseColor("#C95D56")
+            lipContourColor = Color.parseColor("#C95D56"),
+            eyelidWidthFactor = 0.55f,
+            eyelidHeightFactor = 1.25f
         )
 
         PriyaAvatarOutfit.SKETCH_CARDIGAN -> PriyaAvatarRigProfile(
@@ -173,8 +193,10 @@ object PriyaCharacterLiveRenderer {
             leftEyeY = 0.240f,
             rightEyeX = 0.730f,
             rightEyeY = 0.215f,
-            eyeWidthRatio = 0.088f,
-            eyeHeightRatio = 0.030f,
+            leftEyeWidthRatio = 0.078f,
+            leftEyeHeightRatio = 0.026f,
+            rightEyeWidthRatio = 0.098f,
+            rightEyeHeightRatio = 0.034f,
             mouthX = 0.632f,
             mouthY = 0.318f,
             mouthWidthRatio = 0.062f,
@@ -189,7 +211,9 @@ object PriyaCharacterLiveRenderer {
             rightHandY = 0.88f,
             skinPatchColor = Color.parseColor("#F9CEB8"),
             eyelidColor = Color.parseColor("#F2C2AC"),
-            lipContourColor = Color.parseColor("#C7635D")
+            lipContourColor = Color.parseColor("#C7635D"),
+            eyelidWidthFactor = 0.48f,
+            eyelidHeightFactor = 0.98f
         )
 
         PriyaAvatarOutfit.CUSTOM_1,
@@ -202,8 +226,10 @@ object PriyaCharacterLiveRenderer {
             leftEyeY = 0.26f,
             rightEyeX = 0.56f,
             rightEyeY = 0.26f,
-            eyeWidthRatio = 0.060f,
-            eyeHeightRatio = 0.022f,
+            leftEyeWidthRatio = 0.058f,
+            leftEyeHeightRatio = 0.020f,
+            rightEyeWidthRatio = 0.064f,
+            rightEyeHeightRatio = 0.023f,
             mouthX = 0.50f,
             mouthY = 0.32f,
             mouthWidthRatio = 0.052f,
@@ -218,7 +244,9 @@ object PriyaCharacterLiveRenderer {
             rightHandY = 0.62f,
             skinPatchColor = Color.parseColor("#F5C3B0"),
             eyelidColor = Color.parseColor("#ECC1B2"),
-            lipContourColor = Color.parseColor("#D46B65")
+            lipContourColor = Color.parseColor("#D46B65"),
+            eyelidWidthFactor = 0.58f,
+            eyelidHeightFactor = 1.40f
         )
     }
 
@@ -328,73 +356,8 @@ object PriyaCharacterLiveRenderer {
         isThinking: Boolean,
         motionStrength: Float
     ): Pair<Float, Float> {
-        val borderFade = (sin(PI * u).toFloat().coerceAtLeast(0f).pow(0.5f)) *
-            (sin(PI * v).toFloat().coerceAtLeast(0f).pow(0.5f))
-        if (borderFade <= 0.001f) return 0f to 0f
-
-        // 1. Head & Face zone displacement (smooth fade across neckY)
-        val headFactor = smoothStep(profile.neckY + 0.06f, profile.neckY - 0.08f, v)
-        val (headDx, headDy) = computeRawHeadOffset(
-            u = u,
-            v = v,
-            drawW = drawW,
-            drawH = drawH,
-            profile = profile,
-            breathPhase = breathPhase,
-            speechPhase = speechPhase,
-            gesturePhase = gesturePhase,
-            isSpeaking = isSpeaking,
-            isListening = isListening,
-            isThinking = isThinking,
-            motionStrength = motionStrength
-        )
-
-        // Mask out arm displacement near the face so facial proportions stay pristine
-        val faceMask = 1f - gaussian2D(u, v, profile.faceCenterX, profile.faceCenterY, 0.17f, 0.16f)
-
-        // 2. Left Arm & Hand gesture motion (unmistakable arm sway & talk gesture)
-        val leftArmW = gaussian2D(u, v, profile.leftHandX, profile.leftHandY, 0.26f, 0.30f) * faceMask
-        val leftArmDx: Float
-        val leftArmDy: Float
-        if (isSpeaking) {
-            val waveL = sin(speechPhase * 0.42f)
-            leftArmDx = -leftArmW * waveL * drawW * 0.080f
-            leftArmDy = -leftArmW * (abs(waveL) * drawH * 0.090f + breathPhase * drawH * 0.012f)
-        } else if (isListening) {
-            val listenL = sin(gesturePhase * 1.5f)
-            leftArmDx = -leftArmW * listenL * drawW * 0.045f
-            leftArmDy = -leftArmW * (abs(listenL) * drawH * 0.048f)
-        } else {
-            val idleL = sin(gesturePhase * 1.15f)
-            leftArmDx = -leftArmW * idleL * drawW * 0.030f * motionStrength
-            leftArmDy = -leftArmW * cos(gesturePhase * 1.15f) * drawH * 0.032f * motionStrength
-        }
-
-        // 3. Right Arm & Hand gesture motion (spatula / sleeve / hand counter-gesture)
-        val rightArmW = gaussian2D(u, v, profile.rightHandX, profile.rightHandY, 0.26f, 0.30f) * faceMask
-        val rightArmDx: Float
-        val rightArmDy: Float
-        if (isSpeaking) {
-            val waveR = cos(speechPhase * 0.38f + 0.65f)
-            rightArmDx = rightArmW * waveR * drawW * 0.080f
-            rightArmDy = -rightArmW * (abs(waveR) * drawH * 0.090f + breathPhase * drawH * 0.012f)
-        } else if (isListening) {
-            val listenR = cos(gesturePhase * 1.4f + 0.5f)
-            rightArmDx = rightArmW * listenR * drawW * 0.045f
-            rightArmDy = -rightArmW * (abs(listenR) * drawH * 0.048f)
-        } else {
-            val idleR = cos(gesturePhase * 1.05f)
-            rightArmDx = rightArmW * idleR * drawW * 0.030f * motionStrength
-            rightArmDy = -rightArmW * sin(gesturePhase * 1.05f) * drawH * 0.032f * motionStrength
-        }
-
-        // 4. Chest breathing motion
-        val chestW = gaussian2D(u, v, profile.faceCenterX, profile.neckY + 0.15f, 0.22f, 0.15f) * faceMask
-        val chestDy = -chestW * breathPhase * drawH * 0.018f * motionStrength
-
-        val totalDx = borderFade * (headDx * headFactor + leftArmDx + rightArmDx)
-        val totalDy = borderFade * (headDy * headFactor + leftArmDy + rightArmDy + chestDy)
-        return totalDx to totalDy
+        // User instruction: Only eyes and mouth move during speech/talking; head, body, and hands remain completely still.
+        return 0f to 0f
     }
 
     private fun computeRawHeadOffset(
@@ -541,15 +504,18 @@ object PriyaCharacterLiveRenderer {
             profile.rightEyeX, profile.rightEyeY, left, top, drawW, drawH,
             profile, breathPhase, speechPhase, gesturePhase, isSpeaking, isListening, isThinking, motionStrength
         )
-        val eyeW = profile.eyeWidthRatio * drawW
-        val eyeH = profile.eyeHeightRatio * drawH
+        val leftEyeW = profile.leftEyeWidthRatio * drawW
+        val leftEyeH = profile.leftEyeHeightRatio * drawH
+        val rightEyeW = profile.rightEyeWidthRatio * drawW
+        val rightEyeH = profile.rightEyeHeightRatio * drawH
+
         val gazeShiftX = if (isSpeaking || isListening) {
-            sin(gesturePhase * 1.5f) * eyeW * 0.16f
+            sin(gesturePhase * 1.5f) * ((leftEyeW + rightEyeW) * 0.5f) * 0.16f
         } else {
-            sin(gesturePhase * 0.7f) * eyeW * 0.08f
+            sin(gesturePhase * 0.7f) * ((leftEyeW + rightEyeW) * 0.5f) * 0.08f
         }
-        drawNativeEyeLid(canvas, paint, lex, ley, eyeW, eyeH, leftBlink, profile.eyelidColor, gazeShiftX, isSpeaking || isListening)
-        drawNativeEyeLid(canvas, paint, rex, rey, eyeW, eyeH, rightBlink, profile.eyelidColor, gazeShiftX, isSpeaking || isListening)
+        drawNativeEyeLid(canvas, paint, lex, ley, leftEyeW, leftEyeH, leftBlink, profile.eyelidColor, profile.eyelidWidthFactor, profile.eyelidHeightFactor, gazeShiftX, isSpeaking || isListening)
+        drawNativeEyeLid(canvas, paint, rex, rey, rightEyeW, rightEyeH, rightBlink, profile.eyelidColor, profile.eyelidWidthFactor, profile.eyelidHeightFactor, gazeShiftX, isSpeaking || isListening)
 
         // 3. Dynamic Lip-Sync Mouth & Speaking Motion
         val (mx, my) = landmarkCanvasPos(
@@ -632,20 +598,22 @@ object PriyaCharacterLiveRenderer {
         eyeH: Float,
         blinkProgress: Float,
         eyelidColor: Int,
+        eyelidWidthFactor: Float,
+        eyelidHeightFactor: Float,
         gazeShiftX: Float,
         isAttentive: Boolean
     ) {
         if (blinkProgress > 0.05f) {
             val topY = cy - eyeH * 0.70f
-            val coverH = eyeH * 1.55f * blinkProgress
+            val coverH = eyeH * eyelidHeightFactor * blinkProgress
             paint.style = Paint.Style.FILL
             paint.color = eyelidColor
-            canvas.drawOval(RectF(cx - eyeW * 0.62f, topY, cx + eyeW * 0.62f, topY + coverH), paint)
+            canvas.drawOval(RectF(cx - eyeW * eyelidWidthFactor, topY, cx + eyeW * eyelidWidthFactor, topY + coverH), paint)
 
             val lashY = topY + coverH * 0.86f
             val lashPath = Path().apply {
-                moveTo(cx - eyeW * 0.58f, lashY - eyeH * 0.16f)
-                quadTo(cx, lashY + eyeH * 0.28f, cx + eyeW * 0.58f, lashY - eyeH * 0.14f)
+                moveTo(cx - eyeW * (eyelidWidthFactor * 0.94f), lashY - eyeH * 0.16f)
+                quadTo(cx, lashY + eyeH * 0.28f, cx + eyeW * (eyelidWidthFactor * 0.94f), lashY - eyeH * 0.14f)
             }
             paint.style = Paint.Style.STROKE
             paint.strokeWidth = (eyeH * 0.30f).coerceAtLeast(2.4f)
