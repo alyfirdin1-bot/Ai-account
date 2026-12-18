@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.async
 import com.example.ai.ImageAspectOption
 import com.example.data.AiSquadAgent
 import com.example.data.AiSquadTaskItem
@@ -170,6 +171,22 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _isBriefingBusy = MutableStateFlow(false)
     val isBriefingBusy: StateFlow<Boolean> = _isBriefingBusy.asStateFlow()
+
+    val videoStudioProjects: StateFlow<List<com.example.data.VideoStudioProject>> =
+        graph.settingsRepository.videoStudioProjectsFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    private val _activeVideoProjectId = MutableStateFlow<String?>(null)
+    val activeVideoProjectId: StateFlow<String?> = _activeVideoProjectId.asStateFlow()
+
+    private val _videoStudioBusyRoles = MutableStateFlow<Set<String>>(emptySet())
+    val videoStudioBusyRoles: StateFlow<Set<String>> = _videoStudioBusyRoles.asStateFlow()
+
+    private val _isVideoStudioPipelineBusy = MutableStateFlow(false)
+    val isVideoStudioPipelineBusy: StateFlow<Boolean> = _isVideoStudioPipelineBusy.asStateFlow()
+
+    private val _isVideoThumbBusy = MutableStateFlow(false)
+    val isVideoThumbBusy: StateFlow<Boolean> = _isVideoThumbBusy.asStateFlow()
 
     private val _isCheckingAiKey = MutableStateFlow(false)
     val isCheckingAiKey: StateFlow<Boolean> = _isCheckingAiKey.asStateFlow()
@@ -1540,6 +1557,274 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
             graph.settingsRepository.updateBriefingSchedule(morningEnabled, morningHour, nightEnabled, nightHour)
             _statusBanner.value = "সকাল ও রাতের ব্রিফিং সময়সূচি সেভ হয়েছে ✅"
         }
+    }
+
+    // ==================== Auto-Editor & Video Script Director (18 AI Crew) ====================
+
+    fun extractCharacterVoicesForProject(project: com.example.data.VideoStudioProject?): List<com.example.data.VideoStudioCharacterVoice> {
+        if (project == null) return emptyList()
+        return graph.videoStudioEngine.extractCharacterVoices(project)
+    }
+
+    fun selectVideoProject(projectId: String) {
+        _activeVideoProjectId.value = projectId
+    }
+
+    fun deleteVideoProject(projectId: String) {
+        viewModelScope.launch {
+            graph.settingsRepository.deleteVideoStudioProject(projectId)
+            if (_activeVideoProjectId.value == projectId) {
+                _activeVideoProjectId.value = null
+            }
+            _statusBanner.value = "ভিডিও প্রজেক্ট মুছে ফেলা হয়েছে।"
+        }
+    }
+
+    fun createAndStartVideoProject(
+        topic: String,
+        platform: com.example.data.VideoPlatform,
+        durationSeconds: Int,
+        styleMoodBn: String,
+        characterCount: Int
+    ) {
+        val cleanTopic = topic.trim()
+        if (cleanTopic.isBlank() || _isVideoStudioPipelineBusy.value) return
+
+        val project = com.example.data.VideoStudioProject(
+            id = java.util.UUID.randomUUID().toString(),
+            title = cleanTopic.take(42),
+            topic = cleanTopic,
+            platform = platform,
+            durationSeconds = durationSeconds,
+            styleMoodBn = styleMoodBn,
+            characterCount = characterCount.coerceIn(1, 6)
+        )
+        _activeVideoProjectId.value = project.id
+        viewModelScope.launch {
+            graph.settingsRepository.upsertVideoStudioProject(project)
+            runVideoCrewBatchInternal(project, phaseFilter = null)
+        }
+    }
+
+    fun runVideoCrewBatch(projectId: String, phaseFilter: com.example.data.VideoCrewPhase?) {
+        if (_isVideoStudioPipelineBusy.value) return
+        viewModelScope.launch {
+            val project = graph.settingsRepository.getCurrentVideoStudioProjects()
+                .firstOrNull { it.id == projectId } ?: return@launch
+            runVideoCrewBatchInternal(project, phaseFilter)
+        }
+    }
+
+    private suspend fun runVideoCrewBatchInternal(
+        initialProject: com.example.data.VideoStudioProject,
+        phaseFilter: com.example.data.VideoCrewPhase?
+    ) {
+        _isVideoStudioPipelineBusy.value = true
+        var workingProject = initialProject
+        val rolesToRun = if (phaseFilter != null) {
+            com.example.data.VideoCrewRole.entries.filter { it.phase == phaseFilter }
+        } else {
+            com.example.data.VideoCrewRole.entries
+        }
+        _statusBanner.value = "AI ভিডিও স্টুডিও: ${rolesToRun.size} জন AI কাজ শুরু করেছে..."
+        try {
+            val sharedResearch = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                runCatching {
+                    val report = com.example.ai.LiveWebResearchService.research(
+                        "${workingProject.topic} ${workingProject.platform.labelBn}",
+                        maxSources = 5
+                    )
+                    if (report.hasResults) report.toAiContextBlock() else ""
+                }.getOrDefault("")
+            }
+
+            // Execute in gentle waves of 2 to respect API rate limits while keeping progress fast
+            val waves = rolesToRun.chunked(2)
+            var doneCount = 0
+            var failCount = 0
+
+            for (wave in waves) {
+                val ids = wave.map { it.id }.toSet()
+                _videoStudioBusyRoles.value = _videoStudioBusyRoles.value + ids
+
+                val results = kotlinx.coroutines.coroutineScope {
+                    wave.map { role ->
+                        async(Dispatchers.IO) {
+                            role to graph.videoStudioEngine.runAgent(
+                                project = workingProject,
+                                role = role,
+                                correctionNote = null,
+                                sharedResearchContext = sharedResearch
+                            )
+                        }
+                    }.map { it.await() }
+                }
+
+                val updatedMap = workingProject.deliverables.toMutableMap()
+                for ((role, res) in results) {
+                    res.onSuccess { deliv ->
+                        updatedMap[role.id] = deliv
+                        doneCount++
+                    }.onFailure { err ->
+                        updatedMap[role.id] = workingProject.deliverableFor(role).copy(
+                            status = com.example.data.VideoCrewAgentStatus.ERROR,
+                            errorText = err.localizedMessage ?: "কাজটি সম্পন্ন হয়নি",
+                            updatedAtMillis = System.currentTimeMillis()
+                        )
+                        failCount++
+                    }
+                }
+                workingProject = workingProject.copy(
+                    deliverables = updatedMap,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+                graph.settingsRepository.upsertVideoStudioProject(workingProject)
+                _videoStudioBusyRoles.value = _videoStudioBusyRoles.value - ids
+            }
+
+            _statusBanner.value = if (failCount == 0) {
+                "Auto-Editor স্টুডিও: $doneCount জন AI সফলভাবে কাজ শেষ করেছে ✨"
+            } else {
+                "$doneCount জন AI সম্পন্ন, $failCount জনে সমস্যা হয়েছে (কার্ডে গিয়ে রিট্রাই করুন)।"
+            }
+        } finally {
+            _videoStudioBusyRoles.value = emptySet()
+            _isVideoStudioPipelineBusy.value = false
+        }
+    }
+
+    fun runVideoCrewAgent(projectId: String, role: com.example.data.VideoCrewRole) {
+        if (role.id in _videoStudioBusyRoles.value) return
+        viewModelScope.launch {
+            val project = graph.settingsRepository.getCurrentVideoStudioProjects()
+                .firstOrNull { it.id == projectId } ?: return@launch
+            _videoStudioBusyRoles.value = _videoStudioBusyRoles.value + role.id
+            _statusBanner.value = "${role.nameBn} কাজ করছে..."
+            try {
+                val res = graph.videoStudioEngine.runAgent(project, role)
+                val updatedMap = project.deliverables.toMutableMap()
+                res.onSuccess { deliv ->
+                    updatedMap[role.id] = deliv
+                    _statusBanner.value = "${role.nameBn}-এর কাজ সম্পন্ন হয়েছে ✅"
+                }.onFailure { err ->
+                    updatedMap[role.id] = project.deliverableFor(role).copy(
+                        status = com.example.data.VideoCrewAgentStatus.ERROR,
+                        errorText = err.localizedMessage ?: "কাজটি সম্পন্ন হয়নি",
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                    _statusBanner.value = "${role.nameBn}: ${err.localizedMessage}"
+                }
+                graph.settingsRepository.upsertVideoStudioProject(
+                    project.copy(deliverables = updatedMap, updatedAtMillis = System.currentTimeMillis())
+                )
+            } finally {
+                _videoStudioBusyRoles.value = _videoStudioBusyRoles.value - role.id
+            }
+        }
+    }
+
+    fun applyVideoCrewCorrection(
+        projectId: String,
+        targetRole: com.example.data.VideoCrewRole?,
+        correctionText: String
+    ) {
+        val cleanNote = correctionText.trim()
+        if (cleanNote.isBlank()) return
+        viewModelScope.launch {
+            val project = graph.settingsRepository.getCurrentVideoStudioProjects()
+                .firstOrNull { it.id == projectId } ?: return@launch
+            val targets = if (targetRole != null) {
+                listOf(targetRole)
+            } else {
+                graph.videoStudioEngine.detectTargetRolesForCorrection(cleanNote)
+            }
+            val ids = targets.map { it.id }.toSet()
+            _videoStudioBusyRoles.value = _videoStudioBusyRoles.value + ids
+            _statusBanner.value = "ভুল সংশোধন চলছে: ${targets.joinToString(", ") { it.shortRoleBn }}..."
+            try {
+                val updatedMap = project.deliverables.toMutableMap()
+                var fixedCount = 0
+                for (role in targets) {
+                    val res = graph.videoStudioEngine.runAgent(project, role, correctionNote = cleanNote)
+                    res.onSuccess { deliv ->
+                        updatedMap[role.id] = deliv
+                        fixedCount++
+                    }.onFailure { err ->
+                        updatedMap[role.id] = project.deliverableFor(role).copy(
+                            status = com.example.data.VideoCrewAgentStatus.ERROR,
+                            errorText = err.localizedMessage ?: "সংশোধন করা যায়নি",
+                            updatedAtMillis = System.currentTimeMillis()
+                        )
+                        _statusBanner.value = "${role.nameBn} সংশোধন ব্যর্থ: ${err.localizedMessage}"
+                    }
+                }
+                graph.settingsRepository.upsertVideoStudioProject(
+                    project.copy(deliverables = updatedMap, updatedAtMillis = System.currentTimeMillis())
+                )
+                if (fixedCount > 0) {
+                    _statusBanner.value = "ভুল ঠিক করা হয়েছে ✅ (${targets.joinToString(", ") { it.nameBn.substringBefore(" •") }})"
+                }
+            } finally {
+                _videoStudioBusyRoles.value = _videoStudioBusyRoles.value - ids
+            }
+        }
+    }
+
+    fun generateVideoThumbnail(projectId: String) {
+        if (_isVideoThumbBusy.value) return
+        viewModelScope.launch {
+            val project = graph.settingsRepository.getCurrentVideoStudioProjects()
+                .firstOrNull { it.id == projectId } ?: return@launch
+            _isVideoThumbBusy.value = true
+            _statusBanner.value = "জেরিন AI থাম্বনেইল ডিজাইন করছে..."
+            try {
+                val res = graph.videoStudioEngine.generateThumbnailForProject(project)
+                res.onSuccess { path ->
+                    graph.settingsRepository.upsertVideoStudioProject(
+                        project.copy(thumbnailPath = path, updatedAtMillis = System.currentTimeMillis())
+                    )
+                    _statusBanner.value = "AI থাম্বনেইল তৈরি সম্পন্ন হয়েছে ✨"
+                }.onFailure { err ->
+                    _statusBanner.value = "থাম্বনেইল তৈরি হয়নি: ${err.localizedMessage}"
+                }
+            } finally {
+                _isVideoThumbBusy.value = false
+            }
+        }
+    }
+
+    fun speakCharacterVoiceLine(line: com.example.data.VideoStudioCharacterVoice) {
+        graph.speechAnnouncer.speakWithVoiceStyle(
+            text = line.dialogueText,
+            pitch = line.pitch,
+            rate = line.speechRate,
+            flushCurrent = true
+        )
+    }
+
+    fun playAllCharacterVoiceovers(projectId: String) {
+        viewModelScope.launch {
+            val project = graph.settingsRepository.getCurrentVideoStudioProjects()
+                .firstOrNull { it.id == projectId } ?: return@launch
+            val lines = graph.videoStudioEngine.extractCharacterVoices(project)
+            if (lines.isEmpty()) {
+                _statusBanner.value = "ভয়েসওভার সংলাপ পেতে আগে কবীর (মাল্টি-ভয়েস অ্যাক্টর) রান করুন।"
+                return@launch
+            }
+            lines.forEachIndexed { idx, line ->
+                graph.speechAnnouncer.speakWithVoiceStyle(
+                    text = line.dialogueText,
+                    pitch = line.pitch,
+                    rate = line.speechRate,
+                    flushCurrent = idx == 0
+                )
+            }
+            _statusBanner.value = "সব চরিত্রের ভয়েসওভার (${lines.size} লাইন) চলছে..."
+        }
+    }
+
+    fun stopVoiceoverPlayback() {
+        graph.speechAnnouncer.stop()
     }
 
     private fun decodeUriBitmap(uri: Uri): Bitmap? {

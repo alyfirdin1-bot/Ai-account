@@ -100,7 +100,15 @@ import com.example.ui.theme.PriyaTeal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
+import com.example.ui.screens.hub.smartHubVideoStudioSection
+import com.example.data.VideoCrewPhase
+import com.example.data.VideoCrewRole
+import com.example.data.VideoPlatform
+import com.example.data.VideoStudioCharacterVoice
+import com.example.data.VideoStudioProject
+
 enum class HubSection(val labelBn: String, val tag: String) {
+    VIDEO_STUDIO("AI ভিডিও স্টুডিও", "hub_sec_video_studio"),
     AVATAR_STUDIO("পোশাক ও হোম স্টুডিও", "hub_sec_avatar"),
     AI_API_VAULT("AI API ভল্ট", "hub_sec_api_vault"),
     WORKFLOWS("AI ওয়ার্কফ্লো", "hub_sec_workflows"),
@@ -267,6 +275,22 @@ fun SmartHubScreen(
     onSpeakDailyBriefing: (DailyBriefingItem) -> Unit = {},
     onDeleteDailyBriefing: (String) -> Unit = {},
     onUpdateBriefingSchedule: (Boolean, Int, Boolean, Int) -> Unit = { _, _, _, _ -> },
+    videoStudioProjects: List<VideoStudioProject> = emptyList(),
+    activeVideoProjectId: String? = null,
+    videoStudioBusyRoles: Set<String> = emptySet(),
+    isVideoStudioPipelineBusy: Boolean = false,
+    isVideoThumbBusy: Boolean = false,
+    activeCharacterVoices: List<VideoStudioCharacterVoice> = emptyList(),
+    onCreateAndStartVideoProject: (String, VideoPlatform, Int, String, Int) -> Unit = { _, _, _, _, _ -> },
+    onSelectVideoProject: (String) -> Unit = {},
+    onDeleteVideoProject: (String) -> Unit = {},
+    onRunVideoCrewBatch: (String, VideoCrewPhase?) -> Unit = { _, _ -> },
+    onRunVideoCrewAgent: (String, VideoCrewRole) -> Unit = { _, _ -> },
+    onApplyVideoCrewCorrection: (String, VideoCrewRole?, String) -> Unit = { _, _, _ -> },
+    onGenerateVideoThumbnail: (String) -> Unit = {},
+    onSpeakCharacterVoiceLine: (VideoStudioCharacterVoice) -> Unit = {},
+    onPlayAllCharacterVoices: (String) -> Unit = {},
+    onStopVoiceoverPlayback: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var activeSection by remember { mutableStateOf(requestedSection ?: HubSection.AVATAR_STUDIO) }
@@ -550,6 +574,25 @@ fun SmartHubScreen(
                 onSpeakBriefing = onSpeakDailyBriefing,
                 onDeleteBriefing = onDeleteDailyBriefing,
                 onUpdateSchedule = onUpdateBriefingSchedule
+            )
+
+            HubSection.VIDEO_STUDIO -> smartHubVideoStudioSection(
+                projects = videoStudioProjects,
+                activeProjectId = activeVideoProjectId,
+                busyRoles = videoStudioBusyRoles,
+                isPipelineBusy = isVideoStudioPipelineBusy,
+                isThumbBusy = isVideoThumbBusy,
+                activeCharacterVoices = activeCharacterVoices,
+                onCreateAndRunProject = onCreateAndStartVideoProject,
+                onSelectProject = onSelectVideoProject,
+                onDeleteProject = onDeleteVideoProject,
+                onRunFullCrew = onRunVideoCrewBatch,
+                onRunSingleAgent = onRunVideoCrewAgent,
+                onApplyCorrection = onApplyVideoCrewCorrection,
+                onGenerateThumbnail = onGenerateVideoThumbnail,
+                onSpeakCharacterLine = onSpeakCharacterVoiceLine,
+                onPlayAllVoices = onPlayAllCharacterVoices,
+                onStopVoicePlayback = onStopVoiceoverPlayback
             )
         }
     }

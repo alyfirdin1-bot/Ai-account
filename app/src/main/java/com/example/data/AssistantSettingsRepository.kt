@@ -93,6 +93,7 @@ class AssistantSettingsRepository(private val context: Context) {
         val CUSTOM_AI_BOTS_JSON = stringPreferencesKey("custom_ai_bots_json")
         val SCAM_ALERTS_JSON = stringPreferencesKey("scam_alerts_json")
         val DAILY_BRIEFINGS_JSON = stringPreferencesKey("daily_briefings_json")
+        val VIDEO_STUDIO_PROJECTS_JSON = stringPreferencesKey("video_studio_projects_json")
     }
 
     val settingsFlow: Flow<AssistantSettings> = context.assistantDataStore.data.map { prefs ->
@@ -1477,6 +1478,108 @@ class AssistantSettingsRepository(private val context: Context) {
                 put("todayExpenseBdt", d.todayExpenseBdt)
                 put("alertsCount", d.alertsCount)
                 put("createdAtMillis", d.createdAtMillis)
+            })
+        }
+        return arr.toString()
+    }
+
+    // ==================== Auto-Editor & Video Script Director Storage ====================
+
+    val videoStudioProjectsFlow: Flow<List<VideoStudioProject>> = context.assistantDataStore.data.map { prefs ->
+        parseVideoStudioProjects(prefs[Keys.VIDEO_STUDIO_PROJECTS_JSON])
+    }
+
+    suspend fun getCurrentVideoStudioProjects(): List<VideoStudioProject> = videoStudioProjectsFlow.first()
+
+    suspend fun upsertVideoStudioProject(project: VideoStudioProject) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseVideoStudioProjects(prefs[Keys.VIDEO_STUDIO_PROJECTS_JSON]).toMutableList()
+            val idx = current.indexOfFirst { it.id == project.id }
+            val updatedProject = project.copy(updatedAtMillis = System.currentTimeMillis())
+            if (idx >= 0) {
+                current[idx] = updatedProject
+            } else {
+                current.add(0, updatedProject)
+            }
+            prefs[Keys.VIDEO_STUDIO_PROJECTS_JSON] = serializeVideoStudioProjects(current.take(12))
+        }
+    }
+
+    suspend fun deleteVideoStudioProject(projectId: String) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseVideoStudioProjects(prefs[Keys.VIDEO_STUDIO_PROJECTS_JSON])
+                .filterNot { it.id == projectId }
+            prefs[Keys.VIDEO_STUDIO_PROJECTS_JSON] = serializeVideoStudioProjects(current)
+        }
+    }
+
+    private fun parseVideoStudioProjects(raw: String?): List<VideoStudioProject> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                val deliverablesObj = obj.optJSONObject("deliverables")
+                val deliverablesMap = mutableMapOf<String, VideoCrewDeliverable>()
+                if (deliverablesObj != null) {
+                    val keys = deliverablesObj.keys()
+                    while (keys.hasNext()) {
+                        val roleId = keys.next()
+                        val dObj = deliverablesObj.optJSONObject(roleId) ?: continue
+                        deliverablesMap[roleId] = VideoCrewDeliverable(
+                            roleId = roleId,
+                            status = VideoCrewAgentStatus.fromId(dObj.optString("status", "idle")),
+                            outputText = dObj.optString("outputText", ""),
+                            errorText = dObj.optString("errorText", ""),
+                            revisionCount = dObj.optInt("revisionCount", 0),
+                            lastFeedbackNote = dObj.optString("lastFeedbackNote", ""),
+                            updatedAtMillis = dObj.optLong("updatedAtMillis", 0L)
+                        )
+                    }
+                }
+                VideoStudioProject(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
+                    title = obj.optString("title", "ভিডিও প্রজেক্ট"),
+                    topic = obj.optString("topic", ""),
+                    platform = VideoPlatform.fromId(obj.optString("platform", "youtube")),
+                    durationSeconds = obj.optInt("durationSeconds", 60),
+                    styleMoodBn = obj.optString("styleMoodBn", "সিনেমাটিক ও প্রাণবন্ত"),
+                    characterCount = obj.optInt("characterCount", 2).coerceIn(1, 6),
+                    deliverables = deliverablesMap,
+                    thumbnailPath = obj.optString("thumbnailPath", ""),
+                    createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                    updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeVideoStudioProjects(items: List<VideoStudioProject>): String {
+        val arr = JSONArray()
+        items.forEach { p ->
+            val dObj = JSONObject()
+            p.deliverables.forEach { (roleId, d) ->
+                dObj.put(roleId, JSONObject().apply {
+                    put("status", d.status.id)
+                    put("outputText", d.outputText.take(4500))
+                    put("errorText", d.errorText.take(400))
+                    put("revisionCount", d.revisionCount)
+                    put("lastFeedbackNote", d.lastFeedbackNote.take(300))
+                    put("updatedAtMillis", d.updatedAtMillis)
+                })
+            }
+            arr.put(JSONObject().apply {
+                put("id", p.id)
+                put("title", p.title)
+                put("topic", p.topic)
+                put("platform", p.platform.id)
+                put("durationSeconds", p.durationSeconds)
+                put("styleMoodBn", p.styleMoodBn)
+                put("characterCount", p.characterCount)
+                put("deliverables", dObj)
+                put("thumbnailPath", p.thumbnailPath)
+                put("createdAtMillis", p.createdAtMillis)
+                put("updatedAtMillis", p.updatedAtMillis)
             })
         }
         return arr.toString()

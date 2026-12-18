@@ -210,6 +210,17 @@ fun PriyaAssistantApp(
     val lastScamScanResult by viewModel.lastScamScanResult.collectAsStateWithLifecycle()
     val dailyBriefings by viewModel.dailyBriefings.collectAsStateWithLifecycle()
     val isBriefingBusy by viewModel.isBriefingBusy.collectAsStateWithLifecycle()
+    val videoStudioProjects by viewModel.videoStudioProjects.collectAsStateWithLifecycle()
+    val activeVideoProjectId by viewModel.activeVideoProjectId.collectAsStateWithLifecycle()
+    val videoStudioBusyRoles by viewModel.videoStudioBusyRoles.collectAsStateWithLifecycle()
+    val isVideoStudioPipelineBusy by viewModel.isVideoStudioPipelineBusy.collectAsStateWithLifecycle()
+    val isVideoThumbBusy by viewModel.isVideoThumbBusy.collectAsStateWithLifecycle()
+    val activeVideoProject = remember(videoStudioProjects, activeVideoProjectId) {
+        videoStudioProjects.firstOrNull { it.id == activeVideoProjectId } ?: videoStudioProjects.firstOrNull()
+    }
+    val activeCharacterVoices = remember(activeVideoProject) {
+        viewModel.extractCharacterVoicesForProject(activeVideoProject)
+    }
 
     var currentTab by remember { mutableStateOf(PriyaTab.VOICE) }
     var requestedHubSection by remember { mutableStateOf<HubSection?>(null) }
@@ -774,6 +785,26 @@ fun PriyaAssistantApp(
                         onUpdateBriefingSchedule = { mEn, mHr, nEn, nHr ->
                             viewModel.updateBriefingSchedule(mEn, mHr, nEn, nHr)
                         },
+                        videoStudioProjects = videoStudioProjects,
+                        activeVideoProjectId = activeVideoProjectId,
+                        videoStudioBusyRoles = videoStudioBusyRoles,
+                        isVideoStudioPipelineBusy = isVideoStudioPipelineBusy,
+                        isVideoThumbBusy = isVideoThumbBusy,
+                        activeCharacterVoices = activeCharacterVoices,
+                        onCreateAndStartVideoProject = { topic, plat, dur, mood, chars ->
+                            viewModel.createAndStartVideoProject(topic, plat, dur, mood, chars)
+                        },
+                        onSelectVideoProject = { viewModel.selectVideoProject(it) },
+                        onDeleteVideoProject = { viewModel.deleteVideoProject(it) },
+                        onRunVideoCrewBatch = { id, phase -> viewModel.runVideoCrewBatch(id, phase) },
+                        onRunVideoCrewAgent = { id, role -> viewModel.runVideoCrewAgent(id, role) },
+                        onApplyVideoCrewCorrection = { id, role, note ->
+                            viewModel.applyVideoCrewCorrection(id, role, note)
+                        },
+                        onGenerateVideoThumbnail = { viewModel.generateVideoThumbnail(it) },
+                        onSpeakCharacterVoiceLine = { viewModel.speakCharacterVoiceLine(it) },
+                        onPlayAllCharacterVoices = { viewModel.playAllCharacterVoiceovers(it) },
+                        onStopVoiceoverPlayback = { viewModel.stopVoiceoverPlayback() },
                         modifier = Modifier.weight(1f)
                     )
 

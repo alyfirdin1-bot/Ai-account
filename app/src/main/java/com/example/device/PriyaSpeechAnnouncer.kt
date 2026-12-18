@@ -64,6 +64,43 @@ class PriyaSpeechAnnouncer(private val context: Context) {
         speakInternal(clean, flushCurrent)
     }
 
+    fun speakWithVoiceStyle(
+        text: String,
+        pitch: Float = 1.05f,
+        rate: Float = 1.02f,
+        flushCurrent: Boolean = false
+    ) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+
+        val estimatedDurationMs = (clean.length * 75L).coerceIn(1600L, 14_000L)
+        AppStateBus.triggerPreviewSpeech(estimatedDurationMs)
+
+        ensureInitialized()
+        val engine = tts
+        if (!isReady || engine == null) {
+            if (flushCurrent) pendingQueue.clear()
+            pendingQueue.offer(clean to flushCurrent)
+            return
+        }
+        try {
+            engine.setPitch(pitch.coerceIn(0.65f, 1.45f))
+            engine.setSpeechRate(rate.coerceIn(0.75f, 1.35f))
+        } catch (_: Exception) {
+        }
+        speakInternal(clean, flushCurrent)
+    }
+
+    fun stop() {
+        pendingQueue.clear()
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
+        AppStateBus.setTtsSpeaking(false)
+        abandonAudioFocus()
+    }
+
     private fun ensureInitialized() {
         if (isReady && tts != null) return
         synchronized(lock) {
