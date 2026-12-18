@@ -20,6 +20,7 @@ import com.example.data.AppStateBus
 import com.example.data.AssistantSettings
 import com.example.data.AssistantSettingsRepository
 import com.example.data.AssistantVoice
+import com.example.data.ApiKeyStatus
 import com.example.data.BuiltInFreeAiModel
 import com.example.data.ContactReplyProfile
 import com.example.data.LiveVoiceState
@@ -186,6 +187,7 @@ class PriyaLiveVoiceManager(
                   • আচরণ, পোশাক ও ওয়ালপেপার: switch_priya_behavior_mode, switch_priya_outfit, set_priya_wallpaper, toggle_floating_character, switch_live_voice_speaker, assign_task_to_ai_agent, get_completed_tasks_from_box।
                   • ইউজার যদি প্রিয়াকে পোশাক বদলাতে বলে ("আগের পোশাক পরো", "অ্যাপ্রন পরো", "কার্ডিগান পরো", "আসল ছবি ১", "আসল ছবি ২", "পোশাক পরিবর্তন করো", "এই পোশাকেই থাকো"), তবে অবিলম্বে switch_priya_outfit কল করো (কোনো অশ্লীল বা কাপড় খোলার অনুরোধ বিনয়ের সাথে না করে ভিন্ন পোশাক অফার করবে)।
                   • অ্যাপ খোলা/বন্ধ: open_app, close_or_exit_app।
+                  • লাইভ ইন্টারনেট রিসার্চ: live_web_research (যেকোনো সাম্প্রতিক খবর, দাম, আবহাওয়া, খেলা, ব্যক্তি, প্রযুক্তি বা অজানা তথ্যের জন্য আগে ইন্টারনেটে লাইভ রিসার্চ করো; পুরোনো অনুমান দিবে না)।
                   • সার্চ/UI এজেন্ট: search_anywhere -> inspect_interactive_ui দিয়ে @(x%,y%) দেখে click_text বা tap_screen_coordinates, type_text_on_screen।
                   • স্ক্রিন পড়া/অনুবাদ/অ্যাকশন: read_screen_content, translate_screen_to_bengali, accessibility_action।
                   • কল/মেসেজ ও রিপ্লাই স্টাইল: make_call, answer_incoming_call, reject_or_end_call, send_message, read_recent_messages, save_contact_reply_style।
@@ -349,7 +351,14 @@ class PriyaLiveVoiceManager(
             } catch (e: Exception) {
                 Log.e(TAG, "Live voice session failed", e)
                 val raw = e.localizedMessage.orEmpty()
+                val isQuota = e is QuotaExceededException ||
+                    raw.contains("quota", ignoreCase = true) ||
+                    raw.contains("billing", ignoreCase = true) ||
+                    raw.contains("resource_exhausted", ignoreCase = true) ||
+                    raw.contains("429")
                 val friendlyMessage = when {
+                    isQuota ->
+                        "ফ্রি Gemini AI-এর দৈনিক/মিনিটের কোটা সাময়িকভাবে শেষ হয়ে গেছে। ১-২ মিনিট পর আবার চেষ্টা করুন, অথবা স্মার্ট হাব → AI API ভল্ট-এ একটি ফ্রি Groq/OpenRouter API Key যোগ করে চ্যাট চালিয়ে যান।"
                     raw.contains("Channel was closed", ignoreCase = true) ||
                         raw.contains("403", ignoreCase = true) ||
                         raw.contains("App Check", ignoreCase = true) ->
@@ -519,6 +528,14 @@ class PriyaLiveVoiceManager(
                 runCatching { session?.close() }
                 activeLiveSession = null
 
+                // Do not hammer 6 Live attempts if the project quota is exhausted
+                val isQuotaError = e is QuotaExceededException ||
+                    msg.contains("quota", ignoreCase = true) ||
+                    msg.contains("billing", ignoreCase = true) ||
+                    msg.contains("resource_exhausted", ignoreCase = true)
+                if (isQuotaError) {
+                    throw e
+                }
                 // If the server closed before responding or connection failed, fast-failover to next attempt
                 val shouldRetryNext = !receivedAnyResponse.get() ||
                     msg.contains("Channel was closed", ignoreCase = true) ||
@@ -1006,6 +1023,21 @@ class PriyaLiveVoiceManager(
                 val streamEntryId = UUID.randomUUID().toString()
                 val historySnapshot = chatHistory.toList()
 
+                // Automatic real-time internet research for ALL chat models (built-in Gemini & Vault API keys)
+                val liveResearchBlock = if (liveCameraBitmap == null && LiveWebResearchService.shouldAutoResearch(effectiveText)) {
+                    AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool("ইন্টারনেটে লাইভ রিসার্চ চলছে..."))
+                    runCatching {
+                        val report = LiveWebResearchService.research(effectiveText, maxSources = 5)
+                        if (report.hasResults) {
+                            AppStateBus.appendConversation(
+                                MessageRole.TOOL,
+                                "লাইভ ওয়েব রিসার্চ: ${report.sources.size}টি সূত্র যাচাই করা হয়েছে"
+                            )
+                            report.toAiContextBlock()
+                        } else ""
+                    }.getOrDefault("")
+                } else ""
+
                 // Optional custom AI API key routing (with guaranteed Gemini fallback so the app never breaks)
                 if (liveCameraBitmap == null && universalAiKeyManager != null) {
                     val activeCustomKey = runCatching { settingsRepository.getActiveCustomAiKey() }.getOrNull()
@@ -1014,7 +1046,8 @@ class PriyaLiveVoiceManager(
                             LiveVoiceState.ProcessingTool("${activeCustomKey.provider.displayNameBn} থেকে উত্তর আসছে...")
                         )
                         val systemText = buildBehaviorPersonaDescription(latestSettings) +
-                            if (memories.isNotEmpty()) "\nস্মার্ট মেমোরি: " + memories.take(8).joinToString(" | ") else ""
+                            (if (memories.isNotEmpty()) "\nস্মার্ট মেমোরি: " + memories.take(8).joinToString(" | ") else "") +
+                            (if (liveResearchBlock.isNotBlank()) "\n\n$liveResearchBlock" else "")
                         val customHistoryPairs = historySnapshot.mapNotNull { contentItem ->
                             val roleLabel = contentItem.role ?: "user"
                             val partText = contentItem.parts
@@ -1027,7 +1060,9 @@ class PriyaLiveVoiceManager(
                             savedKey = activeCustomKey,
                             userPrompt = effectiveText,
                             systemInstruction = "তুমি 'প্রিয়া' — ইউজারের প্রাণবন্ত বাংলা এআই সঙ্গী।\n$systemText\nসংক্ষিপ্ত, প্রাকৃতিক ও স্পষ্ট বাংলায় উত্তর দাও।",
-                            historyPairs = customHistoryPairs
+                            historyPairs = customHistoryPairs,
+                            // Already researched above so we don't fetch twice
+                            enableLiveResearch = false
                         )
                         val customReply = customResult.getOrNull()?.trim().orEmpty()
                         if (customReply.isNotBlank()) {
@@ -1045,15 +1080,19 @@ class PriyaLiveVoiceManager(
                     }
                 }
 
-                val primaryModel = if (liveCameraBitmap != null) {
-                    createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories, latestSettings)
-                } else {
-                    createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories, latestSettings)
+                val chosenBuiltIn = BuiltInFreeAiModel.fromId(latestSettings.selectedBuiltInModelId)
+                val primaryModel = when {
+                    liveCameraBitmap != null && chosenBuiltIn == BuiltInFreeAiModel.AUTO_SMART ->
+                        createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories, latestSettings)
+                    chosenBuiltIn == BuiltInFreeAiModel.AUTO_SMART ->
+                        createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories, latestSettings)
+                    else ->
+                        createChatModel(chosenBuiltIn.apiModelName, resolveThinkingLevel(chosenBuiltIn), memories, latestSettings)
                 }
-                val fallbackModel = if (liveCameraBitmap != null) {
-                    createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories, latestSettings)
-                } else {
+                val fallbackModel = if (chosenBuiltIn.apiModelName == "gemini-3.5-flash-lite") {
                     createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories, latestSettings)
+                } else {
+                    createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories, latestSettings)
                 }
                 val scaledCamera = liveCameraBitmap?.let { scaleBitmapIfNeeded(it, maxDim = 960) }
 
@@ -1080,13 +1119,18 @@ class PriyaLiveVoiceManager(
                         return calls
                     }
 
+                    val promptWithResearch = if (liveResearchBlock.isNotBlank()) {
+                        "$liveResearchBlock\n\nব্যবহারকারীর প্রশ্ন: $effectiveText"
+                    } else {
+                        effectiveText
+                    }
                     val firstContent = if (scaledCamera != null) {
                         content("user") {
                             image(scaledCamera)
                             text("আমার লাইভ ক্যামেরা দেখে উত্তর দাও: $effectiveText")
                         }
                     } else {
-                        content("user") { text(effectiveText) }
+                        content("user") { text(promptWithResearch) }
                     }
 
                     var pendingCalls = collectRound(chat.sendMessageStream(firstContent))
@@ -1136,9 +1180,46 @@ class PriyaLiveVoiceManager(
                 throw e
             } catch (e: Exception) {
                 Log.e(TAG, "Text command failed", e)
-                AppStateBus.updateLiveState(
-                    LiveVoiceState.Error(e.localizedMessage ?: "অনুরোধটি সম্পন্ন করা যায়নি।")
-                )
+                val rawMsg = e.localizedMessage.orEmpty()
+                val isQuota = e is QuotaExceededException ||
+                    rawMsg.contains("quota", ignoreCase = true) ||
+                    rawMsg.contains("billing", ignoreCase = true) ||
+                    rawMsg.contains("resource_exhausted", ignoreCase = true) ||
+                    rawMsg.contains("429")
+                if (isQuota && liveCameraBitmap == null && universalAiKeyManager != null) {
+                    val backupKey = runCatching {
+                        settingsRepository.getCurrentSavedAiKeys()
+                            .firstOrNull { it.status == ApiKeyStatus.ACTIVE }
+                    }.getOrNull()
+                    if (backupKey != null) {
+                        val latestSettings = runCatching { settingsRepository.getCurrentSettings() }.getOrElse { cachedSettings }
+                        val memories = runCatching { settingsRepository.getCurrentMemories().map { it.fact } }.getOrDefault(emptyList())
+                        val systemText = buildBehaviorPersonaDescription(latestSettings) +
+                            if (memories.isNotEmpty()) "\nস্মার্ট মেমোরি: " + memories.take(8).joinToString(" | ") else ""
+                        val backupReply = runCatching {
+                            universalAiKeyManager.generateChatReply(
+                                savedKey = backupKey,
+                                userPrompt = effectiveText,
+                                systemInstruction = "তুমি 'প্রিয়া' — ইউজারের প্রাণবন্ত বাংলা এআই সঙ্গী।\n$systemText\nসংক্ষিপ্ত, প্রাকৃতিক ও স্পষ্ট বাংলায় উত্তর দাও।",
+                                historyPairs = emptyList()
+                            ).getOrNull()?.trim().orEmpty()
+                        }.getOrDefault("")
+                        if (backupReply.isNotBlank()) {
+                            AppStateBus.appendConversation(MessageRole.PRIYA, backupReply)
+                            AppStateBus.updateLiveState(LiveVoiceState.Idle)
+                            return@launch
+                        }
+                    }
+                }
+                val friendly = when {
+                    isQuota ->
+                        "ফ্রি Gemini AI-এর কোটা সাময়িকভাবে শেষ হয়ে গেছে। ১-২ মিনিট পর আবার চেষ্টা করুন, অথবা স্মার্ট হাব → AI API ভল্ট-এ একটি ফ্রি Groq/OpenRouter API Key যোগ করে চালু করুন।"
+                    rawMsg.contains("app check", ignoreCase = true) ->
+                        "Firebase App Check যাচাই হয়নি। অ্যাপটি রিস্টার্ট করে আবার চেষ্টা করুন।"
+                    rawMsg.isNotBlank() -> rawMsg
+                    else -> "অনুরোধটি সম্পন্ন করা যায়নি।"
+                }
+                AppStateBus.updateLiveState(LiveVoiceState.Error(friendly))
             } finally {
                 _isTextBusy.value = false
             }

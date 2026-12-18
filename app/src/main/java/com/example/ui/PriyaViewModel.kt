@@ -378,6 +378,7 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         graph.smartAutomationManager.startMonitoring()
         graph.remoteControllerSync.startSync()
         viewModelScope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(1_500L)
             runCatching { graph.advancedSystemsEngine.checkProactiveScheduledBriefing() }
         }
     }

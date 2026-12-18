@@ -29,7 +29,8 @@ private const val FALLBACK_TIMEOUT_MS = 30_000L
 
 class AiSquadManager(
     private val context: Context,
-    private val settingsRepository: AssistantSettingsRepository
+    private val settingsRepository: AssistantSettingsRepository,
+    private val universalAiKeyManager: UniversalAiKeyManager
 ) {
     suspend fun executeTask(
         agent: AiSquadAgent,
@@ -64,9 +65,18 @@ class AiSquadManager(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Agent ${agent.nameBn} task execution failed", e)
+            val lower = e.message.orEmpty().lowercase()
             val friendlyMsg = when {
-                e.message?.contains("quota", ignoreCase = true) == true -> "এআই কোটা শেষ। একটু পরে আবার চেষ্টা করুন।"
-                e.message?.contains("timeout", ignoreCase = true) == true -> "ইন্টারনেট স্লো থাকার কারণে সময় বেশি লেগেছে।"
+                e is QuotaExceededException ||
+                    "quota" in lower ||
+                    "429" in lower ||
+                    "resource_exhausted" in lower ||
+                    "rate limit" in lower ->
+                    "ফ্রি Gemini AI-এর কোটা সাময়িকভাবে শেষ হয়ে গেছে। ১–২ মিনিট পর আবার চেষ্টা করুন, অথবা স্মার্ট হাব → AI API ভল্ট-এ একটি ফ্রি Groq/OpenRouter API Key অ্যাক্টিভ করুন।"
+                "app check" in lower ->
+                    "Firebase App Check টোকেন যাচাই করা যায়নি। অ্যাপটি রিস্টার্ট করে আবার চেষ্টা করুন।"
+                e is TimeoutCancellationException || "timeout" in lower ->
+                    "ইন্টারনেট স্লো থাকার কারণে সময় বেশি লেগেছে।"
                 else -> e.localizedMessage ?: "কাজটি সম্পন্ন করা যায়নি।"
             }
             Result.failure(Exception(friendlyMsg))
@@ -77,40 +87,69 @@ class AiSquadManager(
         systemInstructionText: String,
         userPrompt: String
     ): String {
-        val fullInstruction = "$systemInstructionText\nগুরুত্বপূর্ণ নির্দেশনা: সব সময় পরিষ্কার ও স্বাভাবিক বাংলায় কথা বলবে এবং ব্যাখ্যা দেবে।"
-        val primaryModel = Firebase.ai.generativeModel(
-            modelName = "gemini-4-hydrogen",
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.LOW
-                }
-                maxOutputTokens = 3000
-                temperature = 0.7f
-            },
-            systemInstruction = content { text(fullInstruction) }
-        )
+        val researchReport = runCatching {
+            LiveWebResearchService.research(userPrompt, maxSources = 5)
+        }.getOrNull()
+        val liveResearchContext = researchReport?.takeIf { it.hasResults }?.toAiContextBlock().orEmpty()
 
-        val fallbackModel = Firebase.ai.generativeModel(
-            modelName = "gemini-3.5-flash-lite",
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig {
-                    thinkingLevel = ThinkingLevel.MINIMAL
-                }
-                maxOutputTokens = 2500
-                temperature = 0.7f
-            },
-            systemInstruction = content { text(fullInstruction) }
-        )
+        val fullInstruction = buildString {
+            append(systemInstructionText.trim())
+            append("\nগুরুত্বপূর্ণ নির্দেশনা: সব সময় পরিষ্কার ও স্বাভাবিক বাংলায় কথা বলবে এবং ব্যাখ্যা দেবে। সাম্প্রতিক বা তথ্যামূলক যেকোনো বিষয়ে লাইভ ইন্টারনেট রিসার্চের তথ্য ব্যবহার করবে।")
+            if (liveResearchContext.isNotBlank()) {
+                append("\n\n").append(liveResearchContext)
+            }
+        }
+
+        val activeCustomKey = runCatching { settingsRepository.getActiveCustomAiKey() }.getOrNull()
+        if (activeCustomKey != null) {
+            val customReply = universalAiKeyManager.generateChatReply(
+                savedKey = activeCustomKey,
+                userPrompt = userPrompt,
+                systemInstruction = fullInstruction,
+                historyPairs = emptyList(),
+                // Already fetched above so we don't search twice
+                enableLiveResearch = false
+            )
+            val text = customReply.getOrNull()?.trim().orEmpty()
+            if (text.isNotBlank()) return text
+        }
+
+        val searchTools = listOf(com.google.firebase.ai.type.Tool.googleSearch())
+        fun buildSquadModel(name: String, level: ThinkingLevel, maxTokens: Int, useSearch: Boolean) =
+            Firebase.ai.generativeModel(
+                modelName = name,
+                generationConfig = generationConfig {
+                    thinkingConfig = thinkingConfig { thinkingLevel = level }
+                    maxOutputTokens = maxTokens
+                    temperature = 0.7f
+                },
+                tools = if (useSearch) searchTools else null,
+                systemInstruction = content { text(fullInstruction) }
+            )
 
         val userContent = content { text(userPrompt) }
 
-        try {
-            return withTimeout(PRIMARY_TIMEOUT_MS) {
-                val resp = primaryModel.generateContent(userContent)
+        suspend fun invokeWithSearchFallback(name: String, level: ThinkingLevel, maxTokens: Int, timeoutMs: Long): String {
+            return withTimeout(timeoutMs) {
+                val resp = try {
+                    buildSquadModel(name, level, maxTokens, useSearch = true).generateContent(userContent)
+                } catch (e: ServerException) {
+                    val msg = e.message.orEmpty().lowercase()
+                    if ("400" in msg || "google_search" in msg || "grounding" in msg || "tool" in msg) {
+                        Log.w(TAG, "Model $name rejected googleSearch tool; retrying with live research context only.")
+                        buildSquadModel(name, level, maxTokens, useSearch = false).generateContent(userContent)
+                    } else {
+                        throw e
+                    }
+                }
                 val out = resp.text.orEmpty().trim()
                 if (out.isBlank()) throw IllegalStateException("খালি রেসপন্স এসেছে")
                 out
             }
+        }
+
+        try {
+            return invokeWithSearchFallback("gemini-4-hydrogen", ThinkingLevel.LOW, 3000, PRIMARY_TIMEOUT_MS)
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary squad model timed out; trying fallback lite model", e)
@@ -120,12 +159,7 @@ class AiSquadManager(
             if (!isTransientAiFailure(e)) throw e
             Log.w(TAG, "Primary squad model hit transient error; trying fallback lite model: ${e.message}")
         }
-        return withTimeout(FALLBACK_TIMEOUT_MS) {
-            val resp = fallbackModel.generateContent(userContent)
-            val out = resp.text.orEmpty().trim()
-            if (out.isBlank()) throw IllegalStateException("ফ্রি এআই রেসপন্স খালি এসেছে")
-            out
-        }
+        return invokeWithSearchFallback("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, 2500, FALLBACK_TIMEOUT_MS)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {

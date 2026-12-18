@@ -60,7 +60,7 @@ class AssistantToolRegistry(
     ),
     private val advancedAiService: PriyaAdvancedAiService = PriyaAdvancedAiService(context),
     private val imageGenerator: PriyaImageGenerator = PriyaImageGenerator(context),
-    private val aiSquadManager: AiSquadManager = AiSquadManager(context, settingsRepository)
+    private val aiSquadManager: AiSquadManager = AiSquadManager(context, settingsRepository, UniversalAiKeyManager(settingsRepository))
 ) {
 
     val declarations: List<FunctionDeclaration> = listOf(
@@ -73,6 +73,15 @@ class AssistantToolRegistry(
             name = "close_or_exit_app",
             description = "Exits app, goes back, or opens/closes Recents.",
             parameters = mapOf("mode" to Schema.string("'exit_home'|'close_recents'|'go_back'|'open_recents'"))
+        ),
+        FunctionDeclaration(
+            name = "live_web_research",
+            description = "Searches and researches the live internet (DuckDuckGo & Wikipedia in Bengali/English) for up-to-date news, prices, weather, facts, people, tech, or any current topic and returns verified sources.",
+            parameters = mapOf(
+                "query" to Schema.string("Concise search query in Bengali or English."),
+                "max_sources" to Schema.integer("Number of sources to fetch (1-6, default 5).")
+            ),
+            optionalParameters = listOf("max_sources")
         ),
         FunctionDeclaration(
             name = "search_anywhere",
@@ -396,6 +405,14 @@ class AssistantToolRegistry(
                         logToolBadge("অ্যাপ নিয়ন্ত্রণ: $mode")
                         resultPayload(ok, msg)
                     }
+                }
+
+                "live_web_research" -> {
+                    val query = call.argString("query")
+                    val maxSources = (call.argInt("max_sources") ?: 5).coerceIn(1, 6)
+                    val report = LiveWebResearchService.research(query, maxSources)
+                    logToolBadge("লাইভ রিসার্চ: $query (${report.sources.size} সূত্র)")
+                    resultPayload(report.hasResults, report.toToolMessageBn())
                 }
 
                 "search_anywhere" -> {

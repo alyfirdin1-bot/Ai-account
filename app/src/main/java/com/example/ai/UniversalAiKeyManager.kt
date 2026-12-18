@@ -207,13 +207,35 @@ class UniversalAiKeyManager(
         savedKey: SavedAiApiKey,
         userPrompt: String,
         systemInstruction: String,
-        historyPairs: List<Pair<String, String>> = emptyList()
+        historyPairs: List<Pair<String, String>> = emptyList(),
+        enableLiveResearch: Boolean = true,
+        forceLiveResearch: Boolean = false
     ): Result<String> = withContext(Dispatchers.IO) {
         runCatching {
             val cleanPrompt = userPrompt.trim()
             if (cleanPrompt.isEmpty()) error("খালি প্রম্পট পাঠানো যায় না।")
             val model = savedKey.selectedModel.ifBlank { savedKey.provider.defaultModel }
             val baseUrl = normalizeBaseUrl(savedKey.customBaseUrl).ifBlank { savedKey.provider.defaultBaseUrl }
+
+            // Real live internet research injection for ALL external API providers
+            // (Perplexity Sonar already performs native live search on its backend.)
+            val shouldFetchWeb = enableLiveResearch &&
+                savedKey.provider != AiKeyProvider.PERPLEXITY &&
+                (forceLiveResearch || LiveWebResearchService.shouldAutoResearch(cleanPrompt))
+            val liveResearchBlock = if (shouldFetchWeb) {
+                runCatching {
+                    val report = LiveWebResearchService.research(cleanPrompt, maxSources = 5)
+                    if (report.hasResults) report.toAiContextBlock() else ""
+                }.getOrDefault("")
+            } else ""
+
+            val effectiveSystemInstruction = buildString {
+                append(systemInstruction.trim())
+                if (liveResearchBlock.isNotBlank()) {
+                    if (isNotEmpty()) append("\n\n")
+                    append(liveResearchBlock)
+                }
+            }
 
             when (savedKey.provider) {
                 AiKeyProvider.GEMINI -> {
@@ -230,15 +252,23 @@ class UniversalAiKeyManager(
                         put("role", "user")
                         put("parts", JSONArray().put(JSONObject().put("text", cleanPrompt)))
                     })
-                    val payload = JSONObject().apply {
-                        if (systemInstruction.isNotBlank()) {
+                    val payloadWithSearch = JSONObject().apply {
+                        if (effectiveSystemInstruction.isNotBlank()) {
                             put("systemInstruction", JSONObject().apply {
-                                put("parts", JSONArray().put(JSONObject().put("text", systemInstruction)))
+                                put("parts", JSONArray().put(JSONObject().put("text", effectiveSystemInstruction)))
                             })
+                        }
+                        if (enableLiveResearch) {
+                            put("tools", JSONArray().put(JSONObject().put("google_search", JSONObject())))
                         }
                         put("contents", contentsArr)
                     }
-                    val resp = executeHttp(endpoint, "POST", payload.toString(), emptyMap())
+                    var resp = executeHttp(endpoint, "POST", payloadWithSearch.toString(), emptyMap())
+                    if (resp.code == 400 && enableLiveResearch) {
+                        // Safe retry without native google_search tool (still grounded with liveResearchBlock!)
+                        val fallbackPayload = JSONObject(payloadWithSearch.toString()).apply { remove("tools") }
+                        resp = executeHttp(endpoint, "POST", fallbackPayload.toString(), emptyMap())
+                    }
                     if (resp.code !in 200..299) {
                         error(extractApiErrorMessage(resp.body) ?: "HTTP ${resp.code}")
                     }
@@ -272,8 +302,8 @@ class UniversalAiKeyManager(
                     val payload = JSONObject().apply {
                         put("model", model)
                         put("max_tokens", 1024)
-                        if (systemInstruction.isNotBlank()) {
-                            put("system", systemInstruction)
+                        if (effectiveSystemInstruction.isNotBlank()) {
+                            put("system", effectiveSystemInstruction)
                         }
                         put("messages", messagesArr)
                     }
@@ -303,10 +333,10 @@ class UniversalAiKeyManager(
                     if (baseUrl.isBlank()) error("সঠিক API Base URL পাওয়া যায়নি।")
                     val endpoint = "${baseUrl.trimEnd('/')}/chat/completions"
                     val messagesArr = JSONArray()
-                    if (systemInstruction.isNotBlank()) {
+                    if (effectiveSystemInstruction.isNotBlank()) {
                         messagesArr.put(JSONObject().apply {
                             put("role", "system")
-                            put("content", systemInstruction)
+                            put("content", effectiveSystemInstruction)
                         })
                     }
                     historyPairs.takeLast(6).forEach { (role, text) ->

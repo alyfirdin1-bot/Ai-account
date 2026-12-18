@@ -59,7 +59,8 @@ class AdvancedSystemsEngine(
     private val context: Context,
     private val settingsRepository: AssistantSettingsRepository,
     private val reminderScheduler: ReminderScheduler,
-    private val speechAnnouncer: PriyaSpeechAnnouncer
+    private val speechAnnouncer: PriyaSpeechAnnouncer,
+    private val universalAiKeyManager: UniversalAiKeyManager
 ) {
     private val urlRegex = Regex(
         pattern = """(https?://[^\s]+|www\.[^\s]+|[a-zA-Z0-9-]+\.(xyz|top|click|tk|ml|ga|cf|gq|info|vip|club|shop|win|bid)(/[^\s]*)?)""",
@@ -99,7 +100,8 @@ class AdvancedSystemsEngine(
             val aiOutput = runAiWithFallback(
                 systemInstruction = stepInstruction,
                 userPrompt = userPrompt,
-                preferLiteFirst = false
+                preferLiteFirst = false,
+                enableLiveResearch = LiveWebResearchService.shouldAutoResearch(cleanInput)
             )
 
             when (pipeline.actionType) {
@@ -145,7 +147,7 @@ class AdvancedSystemsEngine(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Workflow ${pipeline.nameBn} failed", e)
-            Result.failure(Exception(e.localizedMessage ?: "ওয়ার্কফ্লো চালানো যায়নি।"))
+            Result.failure(Exception(formatFriendlyErrorBn(e, "ওয়ার্কফ্লো চালানো যায়নি।")))
         }
     }
 
@@ -190,7 +192,8 @@ class AdvancedSystemsEngine(
             val output = runAiWithFallback(
                 systemInstruction = systemPrompt,
                 userPrompt = cleanPrompt,
-                preferLiteFirst = false
+                preferLiteFirst = false,
+                enableLiveResearch = true
             )
 
             val taskItem = AiSquadTaskItem(
@@ -209,7 +212,7 @@ class AdvancedSystemsEngine(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Custom bot ${bot.nameBn} execution failed", e)
-            Result.failure(Exception(e.localizedMessage ?: "কাস্টম বটের কাজ সম্পন্ন করা যায়নি।"))
+            Result.failure(Exception(formatFriendlyErrorBn(e, "কাস্টম বটের কাজ সম্পন্ন করা যায়নি।")))
         }
     }
 
@@ -243,21 +246,28 @@ class AdvancedSystemsEngine(
         val lower = cleanText.lowercase()
         val heuristicScore = computeHeuristicScore(lower, urls)
 
-        val aiVerdict = runCatching {
-            val system = """
-                You are a Bangladeshi cybersecurity & anti-phishing analyst.
-                Analyze SMS, chat messages, or URLs for OTP theft, bKash/Nagad/Rocket/Bank agent fraud, fake lottery scams, or phishing links.
-                Respond STRICTLY with valid JSON only (no markdown):
-                {"risk":"SAFE|SUSPICIOUS|HIGH_RISK","categoryBn":"শর্ট বাংলা ক্যাটাগরি","explanationBn":"২ লাইনে পরিষ্কার বাংলা সতর্কতা ও করণীয়"}
-            """.trimIndent()
-            val prompt = "Source: $sourceApp\nSender: $sender\nMessage: $cleanText\nExtracted URLs: ${urls.joinToString(", ")}"
-            val rawJson = runAiWithFallback(
-                systemInstruction = system,
-                userPrompt = prompt,
-                preferLiteFirst = true
-            )
-            parseScamVerdictJson(rawJson)
-        }.getOrNull()
+        val hasCustomKey = runCatching { settingsRepository.getActiveCustomAiKey() != null }.getOrDefault(false)
+        val canRunAi = saveEvenIfSafe || hasCustomKey || isAppCheckReadyForAutoAi()
+        val aiVerdict = if (!canRunAi) {
+            null
+        } else {
+            runCatching {
+                val system = """
+                    You are a Bangladeshi cybersecurity & anti-phishing analyst.
+                    Analyze SMS, chat messages, or URLs for OTP theft, bKash/Nagad/Rocket/Bank agent fraud, fake lottery scams, or phishing links.
+                    Respond STRICTLY with valid JSON only (no markdown):
+                    {"risk":"SAFE|SUSPICIOUS|HIGH_RISK","categoryBn":"শর্ট বাংলা ক্যাটাগরি","explanationBn":"২ লাইনে পরিষ্কার বাংলা সতর্কতা ও করণীয়"}
+                """.trimIndent()
+                val prompt = "Source: $sourceApp\nSender: $sender\nMessage: $cleanText\nExtracted URLs: ${urls.joinToString(", ")}"
+                val rawJson = runAiWithFallback(
+                    systemInstruction = system,
+                    userPrompt = prompt,
+                    preferLiteFirst = true,
+                    enableLiveResearch = false
+                )
+                parseScamVerdictJson(rawJson)
+            }.getOrNull()
+        }
 
         val riskLevel = when {
             aiVerdict != null -> aiVerdict.first
@@ -396,7 +406,8 @@ class AdvancedSystemsEngine(
     suspend fun generateDailyBriefing(
         period: BriefingPeriod,
         speakAloud: Boolean = false,
-        postNotification: Boolean = false
+        postNotification: Boolean = false,
+        isAutomaticBackground: Boolean = false
     ): Result<DailyBriefingItem> = withContext(Dispatchers.IO) {
         try {
             val reminders = settingsRepository.getCurrentReminders().filter { !it.isCompleted }
@@ -440,7 +451,9 @@ class AdvancedSystemsEngine(
             val generatedText = runAiWithFallback(
                 systemInstruction = systemPrompt,
                 userPrompt = contextSnapshot,
-                preferLiteFirst = false
+                preferLiteFirst = false,
+                enableLiveResearch = true,
+                liveResearchQueryOverride = "Bangladesh latest news weather today"
             )
 
             val lines = generatedText.lines().map { it.trim() }.filter { it.isNotBlank() }
@@ -476,18 +489,22 @@ class AdvancedSystemsEngine(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Daily briefing generation failed", e)
-            val userMsg = if (e.message?.contains("app check", ignoreCase = true) == true) {
-                "Firebase App Check টোকেন যাচাই করা যায়নি। অ্যাপটি রিস্টার্ট করে আবার চেষ্টা করুন।"
+            val isAppCheckErr = e.message.orEmpty().contains("app check", ignoreCase = true)
+            if (isAutomaticBackground && isAppCheckErr) {
+                Log.w(TAG, "Skipping proactive daily briefing because App Check token is unavailable/invalid.")
+            } else if (isAutomaticBackground) {
+                Log.w(TAG, "Proactive daily briefing skipped: ${e.message}")
             } else {
-                e.localizedMessage ?: "স্মার্ট ব্রিফিং তৈরি করা যায়নি।"
+                Log.e(TAG, "Daily briefing generation failed", e)
             }
-            Result.failure(Exception(userMsg))
+            Result.failure(Exception(formatFriendlyErrorBn(e, "স্মার্ট ব্রিফিং তৈরি করা যায়নি।")))
         }
     }
 
     suspend fun checkProactiveScheduledBriefing(): DailyBriefingItem? {
-        if (!isAppCheckConfigured()) return null
+        val hasCustomKey = runCatching { settingsRepository.getActiveCustomAiKey() != null }.getOrDefault(false)
+        if (!hasCustomKey && !isAppCheckReadyForAutoAi()) return null
+
         val s = settingsRepository.getCurrentSettings()
         val nowHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -499,7 +516,8 @@ class AdvancedSystemsEngine(
                 generateDailyBriefing(
                     period = BriefingPeriod.MORNING,
                     speakAloud = false,
-                    postNotification = true
+                    postNotification = true,
+                    isAutomaticBackground = true
                 ).getOrNull()
             }
 
@@ -509,7 +527,8 @@ class AdvancedSystemsEngine(
                 generateDailyBriefing(
                     period = BriefingPeriod.NIGHT,
                     speakAloud = false,
-                    postNotification = true
+                    postNotification = true,
+                    isAutomaticBackground = true
                 ).getOrNull()
             }
 
@@ -578,42 +597,106 @@ class AdvancedSystemsEngine(
         return false
     }
 
+    private fun formatFriendlyErrorBn(e: Exception, fallbackBn: String): String {
+        val msg = e.message.orEmpty().lowercase()
+        return when {
+            e is QuotaExceededException ||
+                "quota" in msg ||
+                "429" in msg ||
+                "resource_exhausted" in msg ||
+                "resource exhausted" in msg ||
+                "rate limit" in msg ||
+                "too many requests" in msg ->
+                "ফ্রি Gemini AI-এর মিনিট বা দৈনিক কোটা সাময়িকভাবে শেষ হয়ে গেছে। ১–২ মিনিট পর আবার চেষ্টা করুন, অথবা স্মার্ট হাব → AI API ভল্ট-এ একটি ফ্রি Groq/OpenRouter API Key অ্যাক্টিভ করুন।"
+            "app check" in msg ->
+                "Firebase App Check টোকেন যাচাই করা যায়নি। Debug বিল্ডে Settings → Debug Token কপি করে Firebase Console-এ যোগ করুন, অথবা স্মার্ট হাব → AI API ভল্ট-এ একটি ফ্রি Groq/OpenRouter API Key অ্যাক্টিভ করুন।"
+            e is TimeoutCancellationException || "timeout" in msg ->
+                "ইন্টারনেট ধীর থাকায় সময় বেশি লেগেছে। একটু পর আবার চেষ্টা করুন।"
+            else -> e.localizedMessage ?: fallbackBn
+        }
+    }
+
     private suspend fun runAiWithFallback(
         systemInstruction: String,
         userPrompt: String,
-        preferLiteFirst: Boolean
+        preferLiteFirst: Boolean,
+        enableLiveResearch: Boolean = false,
+        liveResearchQueryOverride: String? = null
     ): String {
+        val liveResearchBlock = if (enableLiveResearch) {
+            runCatching {
+                val query = liveResearchQueryOverride?.takeIf { it.isNotBlank() } ?: userPrompt
+                val report = LiveWebResearchService.research(query, maxSources = 4)
+                if (report.hasResults) report.toAiContextBlock() else ""
+            }.getOrDefault("")
+        } else ""
+
+        val enrichedSystemInstruction = buildString {
+            append(systemInstruction.trim())
+            if (liveResearchBlock.isNotBlank()) {
+                append("\n\n").append(liveResearchBlock)
+            }
+        }
+
+        // If user activated a free/custom API key in AI API Vault, use it directly
+        val activeCustomKey = runCatching { settingsRepository.getActiveCustomAiKey() }.getOrNull()
+        if (activeCustomKey != null) {
+            val customReply = universalAiKeyManager.generateChatReply(
+                savedKey = activeCustomKey,
+                userPrompt = userPrompt,
+                systemInstruction = enrichedSystemInstruction,
+                historyPairs = emptyList(),
+                // Already fetched above when enableLiveResearch == true
+                enableLiveResearch = false
+            )
+            val text = customReply.getOrNull()?.trim().orEmpty()
+            if (text.isNotBlank()) return text
+            val customError = customReply.exceptionOrNull()
+            if (!isAppCheckReadyForAutoAi() && customError != null) {
+                throw customError
+            }
+        }
+
         val primaryName = if (preferLiteFirst) "gemini-3.5-flash-lite" else "gemini-4-hydrogen"
         val primaryThinking = if (preferLiteFirst) ThinkingLevel.MINIMAL else ThinkingLevel.LOW
         val fallbackName = if (preferLiteFirst) "gemini-4-hydrogen" else "gemini-3.5-flash-lite"
         val fallbackThinking = if (preferLiteFirst) ThinkingLevel.LOW else ThinkingLevel.MINIMAL
 
-        val primaryModel = Firebase.ai.generativeModel(
-            modelName = primaryName,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig { thinkingLevel = primaryThinking }
-                maxOutputTokens = 2000
-                temperature = 0.55f
-            },
-            systemInstruction = content { text(systemInstruction) }
-        )
-        val fallbackModel = Firebase.ai.generativeModel(
-            modelName = fallbackName,
-            generationConfig = generationConfig {
-                thinkingConfig = thinkingConfig { thinkingLevel = fallbackThinking }
-                maxOutputTokens = 2000
-                temperature = 0.55f
-            },
-            systemInstruction = content { text(systemInstruction) }
-        )
+        val searchTools = if (enableLiveResearch) listOf(com.google.firebase.ai.type.Tool.googleSearch()) else null
+        fun buildModel(name: String, level: ThinkingLevel, useSearch: Boolean) =
+            Firebase.ai.generativeModel(
+                modelName = name,
+                generationConfig = generationConfig {
+                    thinkingConfig = thinkingConfig { thinkingLevel = level }
+                    maxOutputTokens = 2000
+                    temperature = 0.55f
+                },
+                tools = if (useSearch) searchTools else null,
+                systemInstruction = content { text(enrichedSystemInstruction) }
+            )
 
         val userContent = content { text(userPrompt) }
-        try {
-            return withTimeout(AI_PRIMARY_TIMEOUT_MS) {
-                val text = primaryModel.generateContent(userContent).text.orEmpty().trim()
-                if (text.isBlank()) throw IllegalStateException("খালি রেসপন্স এসেছে")
+        suspend fun invokeModel(name: String, level: ThinkingLevel, timeoutMs: Long): String {
+            return withTimeout(timeoutMs) {
+                val resp = try {
+                    buildModel(name, level, useSearch = enableLiveResearch).generateContent(userContent)
+                } catch (e: ServerException) {
+                    val msg = e.message.orEmpty().lowercase()
+                    if (enableLiveResearch && ("400" in msg || "google_search" in msg || "grounding" in msg || "tool" in msg)) {
+                        Log.w(TAG, "Model $name rejected googleSearch tool; retrying with live research context only.")
+                        buildModel(name, level, useSearch = false).generateContent(userContent)
+                    } else {
+                        throw e
+                    }
+                }
+                val text = resp.text.orEmpty().trim()
+                if (text.isBlank()) throw IllegalStateException("ফ্রি AI রেসপন্স খালি এসেছে")
                 text
             }
+        }
+
+        try {
+            return invokeModel(primaryName, primaryThinking, AI_PRIMARY_TIMEOUT_MS)
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary model ($primaryName) timed out; trying fallback ($fallbackName)", e)
@@ -623,10 +706,6 @@ class AdvancedSystemsEngine(
             if (!isTransientAiFailure(e)) throw e
             Log.w(TAG, "Primary model ($primaryName) hit transient error; trying fallback ($fallbackName): ${e.message}")
         }
-        return withTimeout(AI_FALLBACK_TIMEOUT_MS) {
-            val text = fallbackModel.generateContent(userContent).text.orEmpty().trim()
-            if (text.isBlank()) throw IllegalStateException("ফ্রি AI রেসপন্স খালি এসেছে")
-            text
-        }
+        return invokeModel(fallbackName, fallbackThinking, AI_FALLBACK_TIMEOUT_MS)
     }
 }
