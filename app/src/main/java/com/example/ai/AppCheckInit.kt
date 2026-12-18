@@ -8,7 +8,6 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.appcheck.FirebaseAppCheck
 import com.google.firebase.appcheck.debug.DebugAppCheckProviderFactory
 import com.google.firebase.appcheck.recaptcha.RecaptchaAppCheckProviderFactory
-import java.util.UUID
 
 private const val TAG = "AppCheckInit"
 
@@ -18,7 +17,10 @@ private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
+@Volatile
 private var appCheckConfigured = false
+
+fun isAppCheckConfigured(): Boolean = appCheckConfigured
 
 fun configureAppCheck(context: Context, intent: Intent?) {
     try {
@@ -42,18 +44,13 @@ fun configureAppCheck(context: Context, intent: Intent?) {
                 Context.MODE_PRIVATE
             )
             if (!intentDebugToken.isNullOrEmpty()) {
-                // Synchronous commit() is required before DebugAppCheckProviderFactory reads it.
+                // CRITICAL: Synchronous commit() is required before DebugAppCheckProviderFactory reads it.
                 prefs.edit()
                     .putString(DEBUG_SECRET_KEY, intentDebugToken)
                     .commit()
                 Log.d(TAG, "App Check debug secret configured from intent extra.")
-            } else if (prefs.getString(DEBUG_SECRET_KEY, null).isNullOrBlank()) {
-                // Pre-generate and persist a UUID when running standalone on phone without Logcat/ADB.
-                val generated = UUID.randomUUID().toString()
-                prefs.edit()
-                    .putString(DEBUG_SECRET_KEY, generated)
-                    .commit()
-                Log.d(TAG, "Generated persistent App Check debug secret for standalone device.")
+            } else {
+                Log.w(TAG, "No debug token found in Intent extra.")
             }
 
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(

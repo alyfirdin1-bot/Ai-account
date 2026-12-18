@@ -132,6 +132,9 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.hasExtra("FIREBASE_APPCHECK_DEBUG_TOKEN")) {
+            configureAppCheck(this, intent)
+        }
         if (intent.getBooleanExtra(PriyaCharacterWidgetProvider.EXTRA_OPEN_AVATAR_STUDIO, false)) {
             openAvatarStudioSignal++
         }

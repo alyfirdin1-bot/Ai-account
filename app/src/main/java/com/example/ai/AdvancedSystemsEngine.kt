@@ -28,6 +28,9 @@ import com.example.device.PriyaSpeechAnnouncer
 import com.example.device.ReminderScheduler
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
@@ -35,6 +38,8 @@ import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
@@ -472,11 +477,17 @@ class AdvancedSystemsEngine(
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Daily briefing generation failed", e)
-            Result.failure(Exception(e.localizedMessage ?: "স্মার্ট ব্রিফিং তৈরি করা যায়নি।"))
+            val userMsg = if (e.message?.contains("app check", ignoreCase = true) == true) {
+                "Firebase App Check টোকেন যাচাই করা যায়নি। অ্যাপটি রিস্টার্ট করে আবার চেষ্টা করুন।"
+            } else {
+                e.localizedMessage ?: "স্মার্ট ব্রিফিং তৈরি করা যায়নি।"
+            }
+            Result.failure(Exception(userMsg))
         }
     }
 
     suspend fun checkProactiveScheduledBriefing(): DailyBriefingItem? {
+        if (!isAppCheckConfigured()) return null
         val s = settingsRepository.getCurrentSettings()
         val nowHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
         val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
@@ -540,6 +551,33 @@ class AdvancedSystemsEngine(
 
     // ==================== Shared Firebase AI Helper ====================
 
+    private val transientHttpStatusRegex = Regex("\\b(?:429|503|504)\\b")
+    private val nonTransientHttpStatusRegex = Regex("\\b(?:400|401|403)\\b")
+    private val transientServerPhrases = listOf(
+        "unavailable",
+        "overloaded",
+        "high demand",
+        "resource exhausted",
+        "resource_exhausted",
+        "quota",
+        "rate limit",
+        "too many requests",
+        "deadline exceeded"
+    )
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase()
+            if ("app check" in message || nonTransientHttpStatusRegex.containsMatchIn(message)) {
+                return false
+            }
+            return transientHttpStatusRegex.containsMatchIn(message) ||
+                transientServerPhrases.any { it in message }
+        }
+        return false
+    }
+
     private suspend fun runAiWithFallback(
         systemInstruction: String,
         userPrompt: String,
@@ -570,20 +608,25 @@ class AdvancedSystemsEngine(
         )
 
         val userContent = content { text(userPrompt) }
-        return try {
-            withTimeout(AI_PRIMARY_TIMEOUT_MS) {
+        try {
+            return withTimeout(AI_PRIMARY_TIMEOUT_MS) {
                 val text = primaryModel.generateContent(userContent).text.orEmpty().trim()
                 if (text.isBlank()) throw IllegalStateException("খালি রেসপন্স এসেছে")
                 text
             }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model ($primaryName) timed out; trying fallback ($fallbackName)", e)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            if (e is CancellationException && e !is TimeoutCancellationException) throw e
-            Log.w(TAG, "Primary model ($primaryName) failed, trying fallback ($fallbackName): ${e.message}")
-            withTimeout(AI_FALLBACK_TIMEOUT_MS) {
-                val text = fallbackModel.generateContent(userContent).text.orEmpty().trim()
-                if (text.isBlank()) throw IllegalStateException("ফ্রি AI রেসপন্স খালি এসেছে")
-                text
-            }
+            if (!isTransientAiFailure(e)) throw e
+            Log.w(TAG, "Primary model ($primaryName) hit transient error; trying fallback ($fallbackName): ${e.message}")
+        }
+        return withTimeout(AI_FALLBACK_TIMEOUT_MS) {
+            val text = fallbackModel.generateContent(userContent).text.orEmpty().trim()
+            if (text.isBlank()) throw IllegalStateException("ফ্রি AI রেসপন্স খালি এসেছে")
+            text
         }
     }
 }

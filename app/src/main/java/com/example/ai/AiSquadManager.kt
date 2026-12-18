@@ -7,12 +7,18 @@ import com.example.data.AiSquadTaskItem
 import com.example.data.AssistantSettingsRepository
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
+import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.UUID
@@ -98,23 +104,39 @@ class AiSquadManager(
 
         val userContent = content { text(userPrompt) }
 
-        return try {
-            withTimeout(PRIMARY_TIMEOUT_MS) {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) {
                 val resp = primaryModel.generateContent(userContent)
                 val out = resp.text.orEmpty().trim()
                 if (out.isBlank()) throw IllegalStateException("খালি রেসপন্স এসেছে")
                 out
             }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary squad model timed out; trying fallback lite model", e)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            if (e is CancellationException && e !is kotlinx.coroutines.TimeoutCancellationException) throw e
-            Log.w(TAG, "Primary squad model failed; trying fallback lite model: ${e.message}")
-            withTimeout(FALLBACK_TIMEOUT_MS) {
-                val resp = fallbackModel.generateContent(userContent)
-                val out = resp.text.orEmpty().trim()
-                if (out.isBlank()) throw IllegalStateException("ফ্রি এআই রেসপন্স খালি এসেছে")
-                out
-            }
+            if (!isTransientAiFailure(e)) throw e
+            Log.w(TAG, "Primary squad model hit transient error; trying fallback lite model: ${e.message}")
         }
+        return withTimeout(FALLBACK_TIMEOUT_MS) {
+            val resp = fallbackModel.generateContent(userContent)
+            val out = resp.text.orEmpty().trim()
+            if (out.isBlank()) throw IllegalStateException("ফ্রি এআই রেসপন্স খালি এসেছে")
+            out
+        }
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) return true
+        if (e is ServerException) {
+            val msg = e.message.orEmpty().lowercase()
+            if ("app check" in msg || Regex("\\b(?:400|401|403)\\b").containsMatchIn(msg)) return false
+            return Regex("\\b(?:429|503|504)\\b").containsMatchIn(msg) ||
+                listOf("unavailable", "overloaded", "high demand", "resource exhausted", "quota", "rate limit", "deadline exceeded").any { it in msg }
+        }
+        return false
     }
 
     suspend fun findTaskByQuery(query: String): AiSquadTaskItem? {

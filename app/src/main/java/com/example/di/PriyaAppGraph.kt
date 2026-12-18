@@ -7,7 +7,6 @@ import com.example.ai.PriyaAdvancedAiService
 import com.example.ai.PriyaImageGenerator
 import com.example.ai.PriyaLiveVoiceManager
 import com.example.ai.UniversalAiKeyManager
-import com.example.ai.configureAppCheck
 import com.example.automation.SmartAutomationManager
 import com.example.data.AssistantSettingsRepository
 import com.example.device.DeviceController
@@ -25,10 +24,6 @@ import com.example.security.VoiceBiometricEngine
 
 class PriyaAppGraph private constructor(context: Context) {
     private val appContext = context.applicationContext
-
-    init {
-        configureAppCheck(appContext, null)
-    }
 
     val settingsRepository = AssistantSettingsRepository(appContext)
     val deviceController = DeviceController(appContext)
