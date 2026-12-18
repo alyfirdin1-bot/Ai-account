@@ -100,8 +100,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.example.R
 import com.example.data.AiSquadAgent
+import com.example.data.ApiKeyStatus
 import com.example.data.AppStateBus
 import com.example.data.AssistantSettings
+import com.example.data.BuiltInFreeAiModel
+import com.example.data.FreeTierExternalModelCatalog
+import com.example.data.FreeTierExternalModelPreset
+import com.example.data.SavedAiApiKey
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.ConversationEntry
 import com.example.data.LiveVoiceState
@@ -150,6 +155,11 @@ fun VoiceScreen(
     onLiveCameraFrame: (Bitmap) -> Unit = {},
     onSelectOutfit: (PriyaAvatarOutfit) -> Unit = {},
     onOpenAvatarStudio: () -> Unit = {},
+    savedAiKeys: List<SavedAiApiKey> = emptyList(),
+    onSelectBuiltInFreeModel: (BuiltInFreeAiModel) -> Unit = {},
+    onSelectCustomAiKey: (String) -> Unit = {},
+    onActivateExternalPreset: (FreeTierExternalModelPreset) -> Boolean = { false },
+    onOpenAiModelHub: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -159,6 +169,7 @@ fun VoiceScreen(
     var latestCameraFrame by remember { mutableStateOf<Bitmap?>(null) }
     var showCustomBehaviorDialog by remember { mutableStateOf(false) }
     var showFullBodyPreviewDialog by remember { mutableStateOf(false) }
+    var showAiModelSwitcherDialog by remember { mutableStateOf(false) }
     var customBehaviorInput by remember(settings.customBehaviorPrompt) {
         mutableStateOf(settings.customBehaviorPrompt)
     }
@@ -382,6 +393,33 @@ fun VoiceScreen(
                 }
             }
         }
+    }
+
+    if (showAiModelSwitcherDialog) {
+        FreeAiModelSwitcherDialog(
+            settings = settings,
+            savedAiKeys = savedAiKeys,
+            onDismiss = { showAiModelSwitcherDialog = false },
+            onSelectBuiltInFreeModel = {
+                onSelectBuiltInFreeModel(it)
+                showAiModelSwitcherDialog = false
+            },
+            onSelectCustomAiKey = {
+                onSelectCustomAiKey(it)
+                showAiModelSwitcherDialog = false
+            },
+            onActivateExternalPreset = { preset ->
+                val ok = onActivateExternalPreset(preset)
+                showAiModelSwitcherDialog = false
+                if (!ok) {
+                    onOpenAiModelHub()
+                }
+            },
+            onOpenAiModelHub = {
+                showAiModelSwitcherDialog = false
+                onOpenAiModelHub()
+            }
+        )
     }
 
     val quickCommands = remember {
@@ -655,6 +693,16 @@ fun VoiceScreen(
                     }
                 },
                 onSwitchSpeaker = onSwitchSpeaker
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            FreeAiModelSwitcherBar(
+                settings = settings,
+                savedAiKeys = savedAiKeys,
+                onSelectBuiltInFreeModel = onSelectBuiltInFreeModel,
+                onSelectCustomAiKey = onSelectCustomAiKey,
+                onOpenFullSwitcher = { showAiModelSwitcherDialog = true }
             )
 
             Spacer(modifier = Modifier.height(6.dp))
@@ -1431,3 +1479,263 @@ private fun EmptyConversationHint(
         }
     }
 }
+
+@Composable
+private fun FreeAiModelSwitcherBar(
+    settings: AssistantSettings,
+    savedAiKeys: List<SavedAiApiKey>,
+    onSelectBuiltInFreeModel: (BuiltInFreeAiModel) -> Unit,
+    onSelectCustomAiKey: (String) -> Unit,
+    onOpenFullSwitcher: () -> Unit
+) {
+    val activeCustom = savedAiKeys.firstOrNull {
+        it.id == settings.activeCustomAiKeyId && it.status == ApiKeyStatus.ACTIVE
+    }
+    val selectedBuiltIn = BuiltInFreeAiModel.fromId(settings.selectedBuiltInModelId)
+    val activeVaultKeys = savedAiKeys.filter { it.status == ApiKeyStatus.ACTIVE }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = PriyaEmerald.copy(alpha = 0.16f),
+            modifier = Modifier
+                .clickable { onOpenFullSwitcher() }
+                .testTag("voice_ai_model_switcher_badge")
+        ) {
+            Text(
+                text = "🤖 ফ্রি AI:",
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Bold,
+                color = PriyaEmerald,
+                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+            )
+        }
+
+        BuiltInFreeAiModel.entries.forEach { model ->
+            val isSelected = activeCustom == null && selectedBuiltIn == model
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelectBuiltInFreeModel(model) },
+                label = {
+                    Text(
+                        text = model.shortChipBn,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = PriyaEmerald,
+                    selectedLabelColor = MidnightVoid,
+                    containerColor = MidnightSurfaceVariant,
+                    labelColor = TextPrimary
+                ),
+                modifier = Modifier.testTag("voice_model_chip_${model.id}")
+            )
+        }
+
+        activeVaultKeys.forEach { vaultKey ->
+            val isSelected = activeCustom?.id == vaultKey.id
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelectCustomAiKey(vaultKey.id) },
+                label = {
+                    Text(
+                        text = "${vaultKey.label} (${vaultKey.selectedModel.substringAfterLast("/")})",
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = PriyaSky,
+                    selectedLabelColor = MidnightVoid,
+                    containerColor = MidnightSurfaceVariant,
+                    labelColor = PriyaSky
+                ),
+                modifier = Modifier.testTag("voice_vault_model_${vaultKey.id}")
+            )
+        }
+
+        AssistChip(
+            onClick = onOpenFullSwitcher,
+            label = {
+                Text(
+                    text = "সব মডেল / ভল্ট (${BuiltInFreeAiModel.entries.size + FreeTierExternalModelCatalog.presets.size}+)",
+                    style = MaterialTheme.typography.labelSmall
+                )
+            },
+            colors = AssistChipDefaults.assistChipColors(
+                containerColor = MidnightCard,
+                labelColor = PriyaTeal
+            ),
+            modifier = Modifier.testTag("voice_open_all_models_chip")
+        )
+    }
+}
+
+@Composable
+private fun FreeAiModelSwitcherDialog(
+    settings: AssistantSettings,
+    savedAiKeys: List<SavedAiApiKey>,
+    onDismiss: () -> Unit,
+    onSelectBuiltInFreeModel: (BuiltInFreeAiModel) -> Unit,
+    onSelectCustomAiKey: (String) -> Unit,
+    onActivateExternalPreset: (FreeTierExternalModelPreset) -> Unit,
+    onOpenAiModelHub: () -> Unit
+) {
+    val activeCustom = savedAiKeys.firstOrNull {
+        it.id == settings.activeCustomAiKeyId && it.status == ApiKeyStatus.ACTIVE
+    }
+    val selectedBuiltIn = BuiltInFreeAiModel.fromId(settings.selectedBuiltInModelId)
+    val activeVaultKeys = savedAiKeys.filter { it.status == ApiKeyStatus.ACTIVE }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MidnightCard,
+        title = {
+            Text(
+                text = "সব ফ্রি AI মডেল সুইচার",
+                color = TextPrimary,
+                style = MaterialTheme.typography.titleMedium
+            )
+        },
+        text = {
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                item {
+                    Text(
+                        text = "১. বিল্ট-ইন ১০০% ফ্রি মডেল (Key ছাড়াই সাথে সাথে চলবে):",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PriyaEmerald
+                    )
+                }
+
+                items(BuiltInFreeAiModel.entries) { model ->
+                    val isSelected = activeCustom == null && selectedBuiltIn == model
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) PriyaEmerald.copy(alpha = 0.16f) else MidnightVoid,
+                        onClick = { onSelectBuiltInFreeModel(model) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) PriyaEmerald else MidnightOutline,
+                                shape = RoundedCornerShape(12.dp)
+                            )
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = if (isSelected) "✅ ${model.displayNameBn}" else model.displayNameBn,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (isSelected) PriyaEmerald else TextPrimary
+                            )
+                            Text(
+                                text = model.descriptionBn,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                }
+
+                if (activeVaultKeys.isNotEmpty()) {
+                    item {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "২. আপনার ভল্টের অ্যাক্টিভ কাস্টম/ফ্রি AI:",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = PriyaSky
+                        )
+                    }
+                    items(activeVaultKeys, key = { it.id }) { vk ->
+                        val isSelected = activeCustom?.id == vk.id
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (isSelected) PriyaSky.copy(alpha = 0.16f) else MidnightVoid,
+                            onClick = { onSelectCustomAiKey(vk.id) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(
+                                    width = if (isSelected) 1.5.dp else 1.dp,
+                                    color = if (isSelected) PriyaSky else MidnightOutline,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text(
+                                    text = if (isSelected) "✅ ${vk.label} (${vk.selectedModel})" else "${vk.label} (${vk.selectedModel})",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = if (isSelected) PriyaSky else TextPrimary
+                                )
+                                Text(
+                                    text = vk.provider.displayNameBn,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                item {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = "৩. পপুলার ফ্রি-টিয়ার ওপেন AI মডেল (Llama, DeepSeek, Qwen, GPT-OSS, Gemma):",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = PriyaAmber
+                    )
+                }
+
+                items(FreeTierExternalModelCatalog.presets, key = { it.id }) { preset ->
+                    val hasKey = activeVaultKeys.any { it.provider == preset.provider }
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MidnightVoid,
+                        onClick = { onActivateExternalPreset(preset) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.dp, MidnightOutline, RoundedCornerShape(12.dp))
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Text(
+                                text = if (hasKey) "⚡ ${preset.displayNameBn} (ভল্ট সক্রিয়)" else "${preset.displayNameBn} (+ ফ্রি Key দিন)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (hasKey) PriyaTeal else TextPrimary
+                            )
+                            Text(
+                                text = preset.summaryBn,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = onOpenAiModelHub,
+                colors = ButtonDefaults.buttonColors(containerColor = PriyaTeal, contentColor = MidnightVoid)
+            ) {
+                Text("AI API ভল্ট খুলুন")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("বন্ধ করুন", color = TextSecondary)
+            }
+        }
+    )
+}
+

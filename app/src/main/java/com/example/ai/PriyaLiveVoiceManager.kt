@@ -20,6 +20,7 @@ import com.example.data.AppStateBus
 import com.example.data.AssistantSettings
 import com.example.data.AssistantSettingsRepository
 import com.example.data.AssistantVoice
+import com.example.data.BuiltInFreeAiModel
 import com.example.data.ContactReplyProfile
 import com.example.data.LiveVoiceState
 import com.example.data.MessageRole
@@ -109,7 +110,8 @@ class PriyaLiveVoiceManager(
     private val settingsRepository: AssistantSettingsRepository,
     val toolRegistry: AssistantToolRegistry,
     private val sosGuardianManager: SosGuardianManager? = null,
-    private val voiceBiometricEngine: VoiceBiometricEngine? = null
+    private val voiceBiometricEngine: VoiceBiometricEngine? = null,
+    private val universalAiKeyManager: UniversalAiKeyManager? = null
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -229,6 +231,21 @@ class PriyaLiveVoiceManager(
             },
             systemInstruction = buildSystemPrompt(memories, settings)
         )
+
+    private fun resolveThinkingLevel(model: BuiltInFreeAiModel): ThinkingLevel {
+        val requested = when (model.thinkingLevelName) {
+            "MINIMAL" -> ThinkingLevel.MINIMAL
+            "MEDIUM" -> ThinkingLevel.MEDIUM
+            "HIGH" -> ThinkingLevel.HIGH
+            else -> ThinkingLevel.LOW
+        }
+        // gemini-4-hydrogen & gemini-3.8-flash reject MINIMAL with HTTP 400
+        return if (requested == ThinkingLevel.MINIMAL && model.apiModelName != "gemini-3.5-flash-lite") {
+            ThinkingLevel.LOW
+        } else {
+            requested
+        }
+    }
 
     private fun createUtilityModel(
         modelName: String,
@@ -986,6 +1003,47 @@ class PriyaLiveVoiceManager(
                 val latestSettings = settingsRepository.getCurrentSettings()
                 cachedSettings = latestSettings
                 val memories = settingsRepository.getCurrentMemories().map { it.fact }
+                val streamEntryId = UUID.randomUUID().toString()
+                val historySnapshot = chatHistory.toList()
+
+                // Optional custom AI API key routing (with guaranteed Gemini fallback so the app never breaks)
+                if (liveCameraBitmap == null && universalAiKeyManager != null) {
+                    val activeCustomKey = runCatching { settingsRepository.getActiveCustomAiKey() }.getOrNull()
+                    if (activeCustomKey != null) {
+                        AppStateBus.updateLiveState(
+                            LiveVoiceState.ProcessingTool("${activeCustomKey.provider.displayNameBn} থেকে উত্তর আসছে...")
+                        )
+                        val systemText = buildBehaviorPersonaDescription(latestSettings) +
+                            if (memories.isNotEmpty()) "\nস্মার্ট মেমোরি: " + memories.take(8).joinToString(" | ") else ""
+                        val customHistoryPairs = historySnapshot.mapNotNull { contentItem ->
+                            val roleLabel = contentItem.role ?: "user"
+                            val partText = contentItem.parts
+                                .filterIsInstance<com.google.firebase.ai.type.TextPart>()
+                                .joinToString(" ") { it.text }
+                                .trim()
+                            if (partText.isBlank()) null else roleLabel to partText
+                        }
+                        val customResult = universalAiKeyManager.generateChatReply(
+                            savedKey = activeCustomKey,
+                            userPrompt = effectiveText,
+                            systemInstruction = "তুমি 'প্রিয়া' — ইউজারের প্রাণবন্ত বাংলা এআই সঙ্গী।\n$systemText\nসংক্ষিপ্ত, প্রাকৃতিক ও স্পষ্ট বাংলায় উত্তর দাও।",
+                            historyPairs = customHistoryPairs
+                        )
+                        val customReply = customResult.getOrNull()?.trim().orEmpty()
+                        if (customReply.isNotBlank()) {
+                            chatHistory.add(content("user") { text(effectiveText) })
+                            chatHistory.add(content("model") { text(customReply) })
+                            while (chatHistory.size > 12) {
+                                chatHistory.removeAt(0)
+                            }
+                            AppStateBus.upsertStreamingPriyaMessage(streamEntryId, customReply)
+                            AppStateBus.updateLiveState(LiveVoiceState.Idle)
+                            return@launch
+                        } else {
+                            Log.w(TAG, "Custom AI key failed, falling back safely to built-in Gemini: ${customResult.exceptionOrNull()?.message}")
+                        }
+                    }
+                }
 
                 val primaryModel = if (liveCameraBitmap != null) {
                     createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories, latestSettings)
@@ -997,8 +1055,6 @@ class PriyaLiveVoiceManager(
                 } else {
                     createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories, latestSettings)
                 }
-                val streamEntryId = UUID.randomUUID().toString()
-                val historySnapshot = chatHistory.toList()
                 val scaledCamera = liveCameraBitmap?.let { scaleBitmapIfNeeded(it, maxDim = 960) }
 
                 val replyText = runWithFallback(

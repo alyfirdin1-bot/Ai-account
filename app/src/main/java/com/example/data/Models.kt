@@ -428,5 +428,469 @@ data class AssistantSettings(
     val customOutfit1Path: String = "",
     val customOutfit2Path: String = "",
     val avatarHomeAnimEnabled: Boolean = true,
-    val floatingCharacterEnabled: Boolean = false
+    val floatingCharacterEnabled: Boolean = false,
+    val activeCustomAiKeyId: String = "",
+    val selectedBuiltInModelId: String = "auto_smart",
+    val scamShieldEnabled: Boolean = true,
+    val morningBriefingEnabled: Boolean = true,
+    val morningBriefingHour: Int = 8,
+    val nightBriefingEnabled: Boolean = true,
+    val nightBriefingHour: Int = 21,
+    val lastMorningBriefingDate: String = "",
+    val lastNightBriefingDate: String = ""
 )
+
+data class DiaryEntryItem(
+    val id: String,
+    val title: String,
+    val content: String,
+    val timestampMillis: Long,
+    val aiInsight: String
+)
+
+enum class OmnichannelPlatform(val id: String, val labelBn: String) {
+    WHATSAPP("whatsapp", "WhatsApp"),
+    MESSENGER("messenger", "Messenger"),
+    TELEGRAM("telegram", "Telegram"),
+    FACEBOOK_PAGE("fb_page", "Facebook Page"),
+    WEBSITE("website", "Website Chat")
+}
+
+data class OmnichannelMessage(
+    val id: String,
+    val platform: OmnichannelPlatform,
+    val senderName: String,
+    val messageText: String,
+    val timestampMillis: Long,
+    val isIncoming: Boolean,
+    val status: String
+)
+
+enum class AiKeyProvider(
+    val id: String,
+    val displayNameBn: String,
+    val aiCategoryBn: String,
+    val howItWorksBn: String,
+    val defaultModel: String,
+    val defaultBaseUrl: String
+) {
+    OPENAI(
+        id = "openai",
+        displayNameBn = "OpenAI (ChatGPT / GPT সিরিজ)",
+        aiCategoryBn = "জেনারেটিভ LLM, রিজনিং, কোডিং ও ভিশন এআই",
+        howItWorksBn = "এটি OpenAI-এর ট্রান্সফরমার-ভিত্তিক লার্জ ল্যাঙ্গুয়েজ মডেল (GPT-6.3/GPT-5/GPT-4o/o3)। আপনার প্রশ্নকে টোকেনে ভেঙে নিরাপদ HTTPS API-র মাধ্যমে ক্লাউড GPU ক্লাস্টারে বিশ্লেষণ করে এবং কনটেক্সট বুঝে প্রাকৃতিক উত্তর, কোড বা বিশ্লেষণ তৈরি করে।",
+        defaultModel = "gpt-4o-mini",
+        defaultBaseUrl = "https://api.openai.com/v1"
+    ),
+    GEMINI(
+        id = "gemini",
+        displayNameBn = "Google Gemini API (AI Studio)",
+        aiCategoryBn = "নেটিভ মাল্টিমোডাল (টেক্সট, ছবি, অডিও, ভিডিও) এআই",
+        howItWorksBn = "এটি Google DeepMind-এর নেটিভ মাল্টিমোডাল এআই। এটি একই আর্কিটেকচারে লেখা, ছবি, অডিও ও বিশাল ডকুমেন্ট (লং-কনটেক্সট) প্রসেস করে দ্রুত ও নির্ভুল বাংলা ও ইংরেজি উত্তর দেয়।",
+        defaultModel = "gemini-2.5-flash",
+        defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta"
+    ),
+    ANTHROPIC(
+        id = "anthropic",
+        displayNameBn = "Anthropic Claude",
+        aiCategoryBn = "হাই-রিজনিং, রাইটিং ও প্রো কোডিং অ্যাসিস্ট্যান্ট",
+        howItWorksBn = "Constitutional AI পদ্ধতিতে প্রশিক্ষিত অত্যন্ত নিরাপদ ও বুদ্ধিমান এআই। জটিল প্রোগ্রামিং, বড় প্রজেক্ট আর্কিটেকচার এবং মানবিক সুরে নিখুঁত লেখালেখির জন্য Messages API-তে টোকেন স্ট্রিম করে।",
+        defaultModel = "claude-3-5-sonnet-latest",
+        defaultBaseUrl = "https://api.anthropic.com/v1"
+    ),
+    OPENROUTER(
+        id = "openrouter",
+        displayNameBn = "OpenRouter (মাল্টি-মডেল গেটওয়ে)",
+        aiCategoryBn = "ইউনিফাইড রাউটার (GPT, Claude, Gemini, DeepSeek, Llama)",
+        howItWorksBn = "এটি একটি স্মার্ট এআই রাউটার। একটি মাত্র API Key ব্যবহার করে OpenAI, Anthropic Claude, Google Gemini, DeepSeek ও Llama-সহ শত শত মডেলের যেকোনো একটিতে রিকোয়েস্ট রাউট করে।",
+        defaultModel = "openai/gpt-4o-mini",
+        defaultBaseUrl = "https://openrouter.ai/api/v1"
+    ),
+    GROQ(
+        id = "groq",
+        displayNameBn = "Groq Cloud (LPU আল্ট্রা-ফাস্ট AI)",
+        aiCategoryBn = "সুপার-ফাস্ট ওপেন-সোর্স LLM (Llama / Mixtral / Qwen)",
+        howItWorksBn = "সাধারণ GPU-র বদলে বিশেষায়িত LPU (Language Processing Unit) চিপে চলে বলে সেকেন্ডে শত শত টোকেন জেনারেট করে। তাৎক্ষণিক চ্যাট ও রিয়েল-টাইম ভয়েস রেসপন্সের জন্য দারুণ কার্যকর।",
+        defaultModel = "llama-3.3-70b-versatile",
+        defaultBaseUrl = "https://api.groq.com/openai/v1"
+    ),
+    XAI(
+        id = "xai",
+        displayNameBn = "xAI Grok",
+        aiCategoryBn = "রিয়েল-টাইম রিজনিং ও চ্যাট এআই",
+        howItWorksBn = "ইলন মাস্কের xAI নির্মিত গ্রক (Grok) মডেল। এটি OpenAI-কম্প্যাটিবল REST এন্ডপয়েন্টের মাধ্যমে ডিপ রিজনিং, কোডিং এবং সমসাময়িক তথ্য বিশ্লেষণ করে।",
+        defaultModel = "grok-3-mini",
+        defaultBaseUrl = "https://api.x.ai/v1"
+    ),
+    DEEPSEEK(
+        id = "deepseek",
+        displayNameBn = "DeepSeek AI",
+        aiCategoryBn = "সাশ্রয়ী ডিপ রিজনিং ও কোডিং LLM (V3 / R1)",
+        howItWorksBn = "Mixture-of-Experts (MoE) আর্কিটেকচারে তৈরি এআই, যা কম খরচে গভীর গাণিতিক যুক্তি (Chain-of-Thought) এবং কোড জেনারেশন সম্পন্ন করে।",
+        defaultModel = "deepseek-chat",
+        defaultBaseUrl = "https://api.deepseek.com/v1"
+    ),
+    PERPLEXITY(
+        id = "perplexity",
+        displayNameBn = "Perplexity AI (Sonar)",
+        aiCategoryBn = "লাইভ ওয়েব-সার্চ ও সাইটেশন ভিত্তিক এআই",
+        howItWorksBn = "এটি শুধু আগের প্রশিক্ষিত ডেটা নয়, প্রতিটি প্রশ্নের সময় লাইভ ইন্টারনেট সার্চ করে তথ্যসূত্রসহ (RAG) আপ-টু-ডেট উত্তর দেয়।",
+        defaultModel = "sonar",
+        defaultBaseUrl = "https://api.perplexity.ai"
+    ),
+    HUGGINGFACE(
+        id = "huggingface",
+        displayNameBn = "Hugging Face Inference",
+        aiCategoryBn = "ওপেন-সোর্স মডেল হাব (LLM, ইমেজ, অডিও, এমবেডিং)",
+        howItWorksBn = "বিশ্বের সবচেয়ে বড় ওপেন-সোর্স AI প্ল্যাটফর্ম। আপনার টোকেন দিয়ে Llama, Qwen, Mistral বা Flux-এর মতো হাজারো ওপেন-ওয়েট মডেলের Inference API চালানো যায়।",
+        defaultModel = "meta-llama/Llama-3.3-70B-Instruct",
+        defaultBaseUrl = "https://router.huggingface.co/v1"
+    ),
+    CEREBRAS(
+        id = "cerebras",
+        displayNameBn = "Cerebras Cloud",
+        aiCategoryBn = "ওয়েফার-স্কেল সুপার-স্পিড LLM ইনফারেন্স",
+        howItWorksBn = "বিশাল Wafer-Scale চিপে ওপেন-সোর্স মডেল চালিয়ে মিলিসেকেন্ড রেসপন্স ও অত্যন্ত দ্রুত টোকেন আউটপুট দেয়।",
+        defaultModel = "llama-3.3-70b",
+        defaultBaseUrl = "https://api.cerebras.ai/v1"
+    ),
+    MISTRAL(
+        id = "mistral",
+        displayNameBn = "Mistral AI",
+        aiCategoryBn = "ইউরোপীয় হাই-স্পিড মাল্টিলিঙ্গুয়াল ও কোডিং LLM",
+        howItWorksBn = "দক্ষ স্লাইডিং-উইন্ডো ও MoE আর্কিটেকচারে তৈরি ফ্রান্স-ভিত্তিক এআই, যা দ্রুত টেক্সট, কোড ও বহুভাষিক কাজে ব্যবহৃত হয়।",
+        defaultModel = "mistral-small-latest",
+        defaultBaseUrl = "https://api.mistral.ai/v1"
+    ),
+    CUSTOM_OPENAI(
+        id = "custom_openai",
+        displayNameBn = "কাস্টম AI (OpenAI-Compatible)",
+        aiCategoryBn = "যেকোনো নিজস্ব/থার্ড-পার্টি REST AI এন্ডপয়েন্ট",
+        howItWorksBn = "OpenAI-স্ট্যান্ডার্ড `/v1/models` ও `/v1/chat/completions` প্রোটোকল সমর্থনকারী যেকোনো ক্লাউড সার্ভার, Ollama, vLLM বা প্রক্সি এআই এখানে চালানো যায়।",
+        defaultModel = "gpt-4o-mini",
+        defaultBaseUrl = ""
+    ),
+    UNKNOWN(
+        id = "unknown",
+        displayNameBn = "অজানা / অশনাক্তকৃত API Key",
+        aiCategoryBn = "ফরম্যাট মেলেনি বা ভ্যালিড প্রোভাইডার পাওয়া যায়নি",
+        howItWorksBn = "প্রদত্ত Key-টি প্রচলিত কোনো এআই প্রোভাইডারের সাথে মেলেনি অথবা সার্ভার কর্তৃক বাতিল হয়েছে। সঠিক Key অথবা কাস্টম Base URL দিয়ে পুনরায় যাচাই করুন।",
+        defaultModel = "",
+        defaultBaseUrl = ""
+    );
+
+    companion object {
+        fun fromId(id: String): AiKeyProvider =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: UNKNOWN
+    }
+}
+
+enum class ApiKeyStatus(val labelBn: String) {
+    ACTIVE("অ্যাক্টিভ ও অ্যাভেলেবেল ✅"),
+    QUOTA_EXHAUSTED("কোটা/ব্যালেন্স শেষ ⚠️"),
+    REJECTED("রিজেক্টেড / নন-অ্যাক্টিভ ❌"),
+    NETWORK_ERROR("নেটওয়ার্ক / সংযোগ ত্রুটি 🌐");
+
+    companion object {
+        fun fromName(name: String): ApiKeyStatus =
+            entries.firstOrNull { it.name.equals(name, ignoreCase = true) } ?: REJECTED
+    }
+}
+
+data class SavedAiApiKey(
+    val id: String,
+    val label: String,
+    val provider: AiKeyProvider,
+    val apiKey: String,
+    val customBaseUrl: String = "",
+    val selectedModel: String,
+    val discoveredModels: List<String> = emptyList(),
+    val status: ApiKeyStatus,
+    val statusMessageBn: String,
+    val httpCode: Int = 0,
+    val latencyMs: Long = 0L,
+    val lastCheckedMillis: Long = System.currentTimeMillis(),
+    val addedAtMillis: Long = System.currentTimeMillis()
+)
+
+data class KeyInspectionResult(
+    val detectedProvider: AiKeyProvider,
+    val status: ApiKeyStatus,
+    val statusMessageBn: String,
+    val httpCode: Int,
+    val latencyMs: Long,
+    val discoveredModels: List<String> = emptyList(),
+    val recommendedModel: String = "",
+    val resolvedBaseUrl: String = "",
+    val autoAdded: Boolean = false,
+    val savedKeyId: String? = null
+)
+
+enum class BuiltInFreeAiModel(
+    val id: String,
+    val apiModelName: String,
+    val thinkingLevelName: String,
+    val displayNameBn: String,
+    val shortChipBn: String,
+    val descriptionBn: String,
+    val badgeBn: String
+) {
+    AUTO_SMART(
+        id = "auto_smart",
+        apiModelName = "gemini-3.5-flash-lite",
+        thinkingLevelName = "MINIMAL",
+        displayNameBn = "অটো স্মার্ট (ফ্ল্যাশ + হাইড্রোজেন)",
+        shortChipBn = "অটো স্মার্ট",
+        descriptionBn = "সাধারণ চ্যাটে আল্ট্রা-ফাস্ট Flash-Lite এবং জটিল/ক্যামেরার কাজে Gemini 4 Hydrogen স্বয়ংক্রিয়ভাবে ব্যবহার করে।",
+        badgeBn = "১০০% ফ্রি • ডিফল্ট"
+    ),
+    GEMINI_4_HYDROGEN_FAST(
+        id = "gemini_4_hydrogen_fast",
+        apiModelName = "gemini-4-hydrogen",
+        thinkingLevelName = "LOW",
+        displayNameBn = "Gemini 4 Hydrogen (Fast & Smart)",
+        shortChipBn = "Gemini 4 Hydrogen",
+        descriptionBn = "সর্বশেষ ফ্ল্যাগশিপ বুদ্ধিমান মডেল—বাংলা কথা, কোডিং, রিজনিং ও মাল্টিমোডাল কাজে সেরা ও দ্রুত।",
+        badgeBn = "১০০% ফ্রি • ফ্ল্যাগশিপ"
+    ),
+    GEMINI_4_HYDROGEN_DEEP(
+        id = "gemini_4_hydrogen_deep",
+        apiModelName = "gemini-4-hydrogen",
+        thinkingLevelName = "MEDIUM",
+        displayNameBn = "Gemini 4 Hydrogen (Deep Think)",
+        shortChipBn = "Hydrogen Deep",
+        descriptionBn = "কঠিন প্রশ্ন, গণিত, লজিক ও গভীর বিশ্লেষণের জন্য ডিপ থিংকিং মোড।",
+        badgeBn = "১০০% ফ্রি • ডিপ রিজনিং"
+    ),
+    GEMINI_3_8_FLASH_BALANCED(
+        id = "gemini_3_8_flash_balanced",
+        apiModelName = "gemini-3.8-flash",
+        thinkingLevelName = "LOW",
+        displayNameBn = "Gemini 3.8 Flash (Balanced)",
+        shortChipBn = "Gemini 3.8 Flash",
+        descriptionBn = "সৃজনশীল লেখালেখি, অনুবাদ ও দৈনন্দিন স্মার্ট কাজের জন্য ব্যালান্সড আধুনিক মডেল।",
+        badgeBn = "১০০% ফ্রি • ব্যালান্সড"
+    ),
+    GEMINI_3_8_FLASH_THINK(
+        id = "gemini_3_8_flash_think",
+        apiModelName = "gemini-3.8-flash",
+        thinkingLevelName = "MEDIUM",
+        displayNameBn = "Gemini 3.8 Flash (Thinking)",
+        shortChipBn = "3.8 Flash Think",
+        descriptionBn = "গভীর যুক্তি, ব্যাখ্যা এবং তুলনামূলক বিশ্লেষণের জন্য 3.8 Flash-এর থিংকিং সংস্করণ।",
+        badgeBn = "১০০% ফ্রি • থিংকিং"
+    ),
+    GEMINI_3_5_FLASH_LITE_INSTANT(
+        id = "gemini_3_5_flash_lite_instant",
+        apiModelName = "gemini-3.5-flash-lite",
+        thinkingLevelName = "MINIMAL",
+        displayNameBn = "Gemini 3.5 Flash-Lite (Ultra Fast)",
+        shortChipBn = "3.5 Flash-Lite",
+        descriptionBn = "চোখের পলকে উত্তর দেওয়ার জন্য সবচেয়ে হালকা ও আল্ট্রা-ফাস্ট ইনস্ট্যান্ট এআই (<১.৫ সেকেন্ড)।",
+        badgeBn = "১০০% ফ্রি • আল্ট্রা-ফাস্ট"
+    ),
+    GEMINI_3_5_FLASH_LITE_SMART(
+        id = "gemini_3_5_flash_lite_smart",
+        apiModelName = "gemini-3.5-flash-lite",
+        thinkingLevelName = "LOW",
+        displayNameBn = "Gemini 3.5 Flash-Lite (Smart)",
+        shortChipBn = "Flash-Lite Smart",
+        descriptionBn = "দ্রুতগতি বজায় রেখে সামান্য বাড়তি চিন্তাশীল ও পরিপাটি উত্তর দেয়।",
+        badgeBn = "১০০% ফ্রি • স্মার্ট লাইট"
+    );
+
+    companion object {
+        fun fromId(id: String): BuiltInFreeAiModel =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: AUTO_SMART
+    }
+}
+
+data class FreeTierExternalModelPreset(
+    val id: String,
+    val displayNameBn: String,
+    val modelId: String,
+    val provider: AiKeyProvider,
+    val summaryBn: String
+)
+
+object FreeTierExternalModelCatalog {
+    val presets: List<FreeTierExternalModelPreset> = listOf(
+        FreeTierExternalModelPreset(
+            id = "preset_gpt_oss_120b_groq",
+            displayNameBn = "GPT-OSS 120B (Groq Free)",
+            modelId = "openai/gpt-oss-120b",
+            provider = AiKeyProvider.GROQ,
+            summaryBn = "OpenAI ওপেন-ওয়েট ১২০বি রিজনিং মডেল—Groq ফ্রি LPU-তে সুপার ফাস্ট"
+        ),
+        FreeTierExternalModelPreset(
+            id = "preset_gpt_oss_20b_groq",
+            displayNameBn = "GPT-OSS 20B (Groq Ultra Fast)",
+            modelId = "openai/gpt-oss-20b",
+            provider = AiKeyProvider.GROQ,
+            summaryBn = "হালকা ও অতি দ্রুতগতির ওপেন GPT-OSS মডেল (Groq ফ্রি টিয়ার)"
+        ),
+        FreeTierExternalModelPreset(
+            id = "preset_llama_3_3_70b_groq",
+            displayNameBn = "Meta Llama 3.3 70B (Groq Free)",
+            modelId = "llama-3.3-70b-versatile",
+            provider = AiKeyProvider.GROQ,
+            summaryBn = "Meta-র শক্তিশালী ওপেন-সোর্স ৭০বি মডেল—কথোপকথন ও কোডিংয়ে দারুণ"
+        ),
+        FreeTierExternalModelPreset(
+            id = "preset_deepseek_r1_or",
+            displayNameBn = "DeepSeek R1 Free (OpenRouter)",
+            modelId = "deepseek/deepseek-r1:free",
+            provider = AiKeyProvider.OPENROUTER,
+            summaryBn = "ধাপে ধাপে ডিপ রিজনিং ও গণিত/কোডিংয়ের ফ্রি ওপেন মডেল"
+        ),
+        FreeTierExternalModelPreset(
+            id = "preset_deepseek_v3_or",
+            displayNameBn = "DeepSeek V3 Free (OpenRouter)",
+            modelId = "deepseek/deepseek-chat-v3-0324:free",
+            provider = AiKeyProvider.OPENROUTER,
+            summaryBn = "চ্যাট, অনুবাদ ও প্রোগ্রামিংয়ের জন্য জনপ্রিয় ফ্রি V3 মডেল"
+        ),
+        FreeTierExternalModelPreset(
+            id = "preset_qwen_25_72b_or",
+            displayNameBn = "Qwen 2.5 72B Free (OpenRouter)",
+            modelId = "qwen/qwen-2.5-72b-instruct:free",
+            provider = AiKeyProvider.OPENROUTER,
+            summaryBn = "Alibaba Qwen-এর বহুভাষিক ও কোডিংয়ে দক্ষ ফ্রি মডেল"
+        ),
+        FreeTierExternalModelPreset(
+            id = "preset_gemma_3_27b_or",
+            displayNameBn = "Google Gemma 3 27B Free (OpenRouter)",
+            modelId = "google/gemma-3-27b-it:free",
+            provider = AiKeyProvider.OPENROUTER,
+            summaryBn = "Google-এর হালকা ও শক্তিশালী ওপেন-ওয়েট Gemma 3 মডেল"
+        ),
+        FreeTierExternalModelPreset(
+            id = "preset_llama_3_3_hf",
+            displayNameBn = "Llama 3.3 70B (Hugging Face Free)",
+            modelId = "meta-llama/Llama-3.3-70B-Instruct",
+            provider = AiKeyProvider.HUGGINGFACE,
+            summaryBn = "Hugging Face কমিউনিটি সার্ভারলেস ফ্রি API-তে চালিত"
+        ),
+        FreeTierExternalModelPreset(
+            id = "preset_cerebras_llama",
+            displayNameBn = "Llama 3.3 70B (Cerebras Free)",
+            modelId = "llama-3.3-70b",
+            provider = AiKeyProvider.CEREBRAS,
+            summaryBn = "ওয়েফার-স্কেল চিপে মুহূর্তে উত্তর দেওয়ার ফ্রি টিয়ার মডেল"
+        ),
+        FreeTierExternalModelPreset(
+            id = "preset_mistral_small",
+            displayNameBn = "Mistral Small (Mistral Free)",
+            modelId = "mistral-small-latest",
+            provider = AiKeyProvider.MISTRAL,
+            summaryBn = "Mistral AI-এর দ্রুতগতির ফ্রি ওপেন-ওয়েট মডেল"
+        )
+    )
+}
+
+enum class WorkflowTriggerType(val id: String, val labelBn: String, val hintBn: String) {
+    INCOMING_MESSAGE("incoming_message", "মেসেজ এলে", "WhatsApp/Messenger/SMS মেসেজ"),
+    FINANCE_ALERT("finance_alert", "টাকা/বিল নোটিফিকেশন", "bKash, Nagad, Bank এলার্ট"),
+    SCAM_DETECTED("scam_detected", "সন্দেহজনক লিংক/স্ক্যাম এলে", "ফিশিং বা OTP ঝুঁকি ধরা পড়লে"),
+    MANUAL_RUN("manual_run", "ম্যানুয়াল বা ভয়েস রান", "যেকোনো সময় ১-ট্যাপে চালান");
+
+    companion object {
+        fun fromId(id: String): WorkflowTriggerType =
+            entries.firstOrNull { it.id == id } ?: MANUAL_RUN
+    }
+}
+
+enum class WorkflowAiStepType(val id: String, val labelBn: String, val defaultPromptBn: String) {
+    SUMMARIZE_BN("summarize_bn", "AI দিয়ে সংক্ষিপ্ত সামারি", "নিচের মেসেজ বা তথ্যের ১-২ লাইনে মূল সারাংশ বাংলায় লেখো:"),
+    EXTRACT_TASKS("extract_tasks", "AI দিয়ে করণীয় ও সময় বের করা", "এখান থেকে জরুরি করণীয় কাজ বা মিটিংয়ের সময় বের করে সংক্ষেপে লেখো:"),
+    DRAFT_POLITE_REPLY("draft_reply", "AI দিয়ে ভদ্র রিপ্লাই তৈরি", "এই মেসেজের জন্য প্রাকৃতিক ও ভদ্র একটি বাংলা রিপ্লাই তৈরি করো:"),
+    CUSTOM_PROMPT("custom_prompt", "কাস্টম AI প্রম্পট", "তথ্যটি বিশ্লেষণ করে ব্যবহারকারীর জন্য সহায়ক বাংলা আউটপুট দাও:");
+
+    companion object {
+        fun fromId(id: String): WorkflowAiStepType =
+            entries.firstOrNull { it.id == id } ?: SUMMARIZE_BN
+    }
+}
+
+enum class WorkflowActionType(val id: String, val labelBn: String) {
+    SAVE_VOICE_NOTE("save_note", "নোটবুক/মেমোরিতে সেভ"),
+    CREATE_REMINDER("create_reminder", "স্মার্ট রিমাইন্ডার তৈরি"),
+    SPEAK_ALOUD("speak_aloud", "ভয়েসে পড়ে শোনানো"),
+    SAVE_OMNICHANNEL_DRAFT("save_omnichannel", "ওমনিচ্যানেল রিপ্লাই লগ");
+
+    companion object {
+        fun fromId(id: String): WorkflowActionType =
+            entries.firstOrNull { it.id == id } ?: SAVE_VOICE_NOTE
+    }
+}
+
+data class AgentWorkflowPipeline(
+    val id: String,
+    val nameBn: String,
+    val triggerType: WorkflowTriggerType,
+    val triggerKeywordFilter: String = "",
+    val aiStepType: WorkflowAiStepType,
+    val customAiInstruction: String = "",
+    val actionType: WorkflowActionType,
+    val enabled: Boolean = true,
+    val runCount: Int = 0,
+    val lastRunMillis: Long = 0L,
+    val lastRunSummaryBn: String = ""
+)
+
+data class CustomAiBot(
+    val id: String,
+    val nameBn: String,
+    val roleTitleBn: String,
+    val specialtyTag: String,
+    val systemPrompt: String,
+    val accentColorHex: Long = 0xFF2DD4BFL,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+enum class ThreatRiskLevel(val id: String, val labelBn: String) {
+    SAFE("safe", "নিরাপদ"),
+    SUSPICIOUS("suspicious", "সন্দেহজনক"),
+    HIGH_RISK("high_risk", "বিপজ্জনক স্ক্যাম");
+
+    companion object {
+        fun fromId(id: String): ThreatRiskLevel =
+            entries.firstOrNull { it.id == id } ?: SUSPICIOUS
+    }
+}
+
+data class ScamAlertEntry(
+    val id: String,
+    val sourceApp: String,
+    val senderLabel: String,
+    val originalText: String,
+    val riskLevel: ThreatRiskLevel,
+    val scamCategoryBn: String,
+    val explanationBn: String,
+    val detectedUrls: List<String> = emptyList(),
+    val timestampMillis: Long = System.currentTimeMillis()
+)
+
+enum class BriefingPeriod(val id: String, val labelBn: String) {
+    MORNING("morning", "সকালের স্মার্ট ব্রিফিং"),
+    NIGHT("night", "রাতের সারসংক্ষেপ"),
+    ON_DEMAND("on_demand", "তাৎক্ষণিক ব্রিফিং");
+
+    companion object {
+        fun fromId(id: String): BriefingPeriod =
+            entries.firstOrNull { it.id == id } ?: ON_DEMAND
+    }
+}
+
+data class DailyBriefingItem(
+    val id: String,
+    val period: BriefingPeriod,
+    val headlineBn: String,
+    val summaryBodyBn: String,
+    val pendingRemindersCount: Int,
+    val todayExpenseBdt: Double,
+    val alertsCount: Int,
+    val createdAtMillis: Long = System.currentTimeMillis()
+)
+
+

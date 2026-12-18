@@ -45,6 +45,23 @@ import com.example.data.SmartReminder
 import com.example.data.SmartRule
 import com.example.data.VoiceGateStatus
 import com.example.data.VoiceNote
+import com.example.data.OmnichannelMessage
+import com.example.data.OmnichannelPlatform
+import com.example.data.AgentWorkflowPipeline
+import com.example.data.AiKeyProvider
+import com.example.data.ApiKeyStatus
+import com.example.data.BriefingPeriod
+import com.example.data.BuiltInFreeAiModel
+import com.example.data.CustomAiBot
+import com.example.data.DailyBriefingItem
+import com.example.data.FreeTierExternalModelPreset
+import com.example.data.KeyInspectionResult
+import com.example.data.SavedAiApiKey
+import com.example.data.ScamAlertEntry
+import com.example.data.ThreatRiskLevel
+import com.example.data.WorkflowActionType
+import com.example.data.WorkflowAiStepType
+import com.example.data.WorkflowTriggerType
 import com.example.device.GalleryMediaHelper
 import com.example.device.PriyaWallpaperHelper
 import com.example.device.PriyaWallpaperTarget
@@ -121,6 +138,180 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     val autoReplyMediaPool: StateFlow<List<AutoReplyMediaItem>> = graph.settingsRepository.autoReplyMediaPoolFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
 
+    val omnichannelMessages: StateFlow<List<OmnichannelMessage>> = graph.settingsRepository.omnichannelMessagesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val savedAiKeys: StateFlow<List<SavedAiApiKey>> = graph.settingsRepository.savedAiKeysFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val workflowPipelines: StateFlow<List<AgentWorkflowPipeline>> = graph.settingsRepository.workflowPipelinesFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val customAiBots: StateFlow<List<CustomAiBot>> = graph.settingsRepository.customAiBotsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val scamAlerts: StateFlow<List<ScamAlertEntry>> = graph.settingsRepository.scamAlertsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    val dailyBriefings: StateFlow<List<DailyBriefingItem>> = graph.settingsRepository.dailyBriefingsFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    private val _isWorkflowBusy = MutableStateFlow(false)
+    val isWorkflowBusy: StateFlow<Boolean> = _isWorkflowBusy.asStateFlow()
+
+    private val _isCustomBotBusy = MutableStateFlow(false)
+    val isCustomBotBusy: StateFlow<Boolean> = _isCustomBotBusy.asStateFlow()
+
+    private val _isScamScanBusy = MutableStateFlow(false)
+    val isScamScanBusy: StateFlow<Boolean> = _isScamScanBusy.asStateFlow()
+
+    private val _lastScamScanResult = MutableStateFlow<ScamAlertEntry?>(null)
+    val lastScamScanResult: StateFlow<ScamAlertEntry?> = _lastScamScanResult.asStateFlow()
+
+    private val _isBriefingBusy = MutableStateFlow(false)
+    val isBriefingBusy: StateFlow<Boolean> = _isBriefingBusy.asStateFlow()
+
+    private val _isCheckingAiKey = MutableStateFlow(false)
+    val isCheckingAiKey: StateFlow<Boolean> = _isCheckingAiKey.asStateFlow()
+
+    private val _lastKeyInspection = MutableStateFlow<KeyInspectionResult?>(null)
+    val lastKeyInspection: StateFlow<KeyInspectionResult?> = _lastKeyInspection.asStateFlow()
+
+    private val _isSandboxTestingKey = MutableStateFlow(false)
+    val isSandboxTestingKey: StateFlow<Boolean> = _isSandboxTestingKey.asStateFlow()
+
+    private val _sandboxTestReply = MutableStateFlow<String?>(null)
+    val sandboxTestReply: StateFlow<String?> = _sandboxTestReply.asStateFlow()
+
+    fun detectAiKeyHint(rawKey: String, customBaseUrl: String = ""): AiKeyProvider =
+        graph.universalAiKeyManager.detectProviderHint(rawKey, customBaseUrl)
+
+    fun inspectAndAddAiKey(
+        rawKey: String,
+        label: String = "",
+        customBaseUrl: String = "",
+        explicitProvider: AiKeyProvider? = null
+    ) {
+        if (_isCheckingAiKey.value) return
+        _isCheckingAiKey.value = true
+        viewModelScope.launch {
+            try {
+                val res = graph.universalAiKeyManager.inspectAndAutoSaveKey(
+                    rawKey = rawKey,
+                    customLabel = label,
+                    customBaseUrl = customBaseUrl,
+                    explicitProvider = explicitProvider
+                )
+                _lastKeyInspection.value = res
+                _statusBanner.value = if (res.status == ApiKeyStatus.ACTIVE && res.autoAdded) {
+                    "${res.detectedProvider.displayNameBn} অ্যাক্টিভ এবং অটো-অ্যাড হয়েছে ✅"
+                } else {
+                    "${res.detectedProvider.displayNameBn}: ${res.statusMessageBn}"
+                }
+            } finally {
+                _isCheckingAiKey.value = false
+            }
+        }
+    }
+
+    fun reverifySavedAiKey(item: SavedAiApiKey) {
+        if (_isCheckingAiKey.value) return
+        _isCheckingAiKey.value = true
+        viewModelScope.launch {
+            try {
+                val res = graph.universalAiKeyManager.reverifySavedKey(item)
+                _lastKeyInspection.value = res
+                _statusBanner.value = "${item.label}: ${res.status.labelBn}"
+            } finally {
+                _isCheckingAiKey.value = false
+            }
+        }
+    }
+
+    fun setActiveCustomAiKey(keyId: String) {
+        viewModelScope.launch {
+            graph.settingsRepository.setActiveCustomAiKeyId(keyId)
+            val chosen = savedAiKeys.value.firstOrNull { it.id == keyId }
+            _statusBanner.value = if (chosen != null) {
+                "প্রিয়া চ্যাট ইঞ্জিন এখন: ${chosen.label} (${chosen.selectedModel})"
+            } else {
+                val builtIn = BuiltInFreeAiModel.fromId(settings.value.selectedBuiltInModelId)
+                "সক্রিয় ফ্রি মডেল: ${builtIn.displayNameBn}"
+            }
+        }
+    }
+
+    fun selectBuiltInFreeModel(model: BuiltInFreeAiModel) {
+        viewModelScope.launch {
+            graph.settingsRepository.setSelectedBuiltInModelId(model.id)
+            _statusBanner.value = "এআই মডেল সুইচ হয়েছে: ${model.displayNameBn} ✅"
+        }
+    }
+
+    fun activateExternalPresetIfAvailable(preset: FreeTierExternalModelPreset): Boolean {
+        val matchingKey = savedAiKeys.value.firstOrNull {
+            it.provider == preset.provider && it.status == ApiKeyStatus.ACTIVE
+        } ?: return false
+        viewModelScope.launch {
+            graph.settingsRepository.updateSavedAiKeyModel(matchingKey.id, preset.modelId)
+            graph.settingsRepository.setActiveCustomAiKeyId(matchingKey.id)
+            _statusBanner.value = "ফ্রি-টিয়ার মডেলে সুইচ হয়েছে: ${preset.displayNameBn} ✅"
+        }
+        return true
+    }
+
+    fun updateSavedAiKeyModel(keyId: String, model: String) {
+        viewModelScope.launch {
+            graph.settingsRepository.updateSavedAiKeyModel(keyId, model)
+            _statusBanner.value = "মডেল আপডেট হয়েছে: $model"
+        }
+    }
+
+    fun deleteSavedAiKey(keyId: String) {
+        viewModelScope.launch {
+            graph.settingsRepository.deleteSavedAiKey(keyId)
+            _statusBanner.value = "API Key ভল্ট থেকে মুছে ফেলা হয়েছে।"
+        }
+    }
+
+    fun testSandboxWithSavedKey(item: SavedAiApiKey, prompt: String) {
+        if (_isSandboxTestingKey.value) return
+        _isSandboxTestingKey.value = true
+        _sandboxTestReply.value = null
+        viewModelScope.launch {
+            try {
+                val result = graph.universalAiKeyManager.testChatWithSavedKey(item, prompt)
+                _sandboxTestReply.value = result.fold(
+                    onSuccess = { reply -> "[${item.provider.displayNameBn} • ${item.selectedModel}]\n$reply" },
+                    onFailure = { err -> "টেস্ট ব্যর্থ: ${err.localizedMessage ?: "অজানা ত্রুটি"}" }
+                )
+            } finally {
+                _isSandboxTestingKey.value = false
+            }
+        }
+    }
+
+    fun clearKeyInspectionState() {
+        _lastKeyInspection.value = null
+        _sandboxTestReply.value = null
+    }
+
+    fun addOmnichannelMessage(platform: OmnichannelPlatform, senderName: String, text: String) {
+        viewModelScope.launch {
+            val msg = OmnichannelMessage(
+                id = UUID.randomUUID().toString(),
+                platform = platform,
+                senderName = senderName.trim().ifEmpty { "অজানা" },
+                messageText = text.trim(),
+                timestampMillis = System.currentTimeMillis(),
+                isIncoming = true,
+                status = "সক্রিয়"
+            )
+            graph.settingsRepository.addOmnichannelMessage(msg)
+            _statusBanner.value = "${platform.labelBn} থেকে নতুন মেসেজ রিসিভ হয়েছে।"
+        }
+    }
+
     private val _squadBusyState = MutableStateFlow<Map<String, Boolean>>(emptyMap())
     val squadBusyState: StateFlow<Map<String, Boolean>> = _squadBusyState.asStateFlow()
 
@@ -186,6 +377,9 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         graph.callManager.startListening()
         graph.smartAutomationManager.startMonitoring()
         graph.remoteControllerSync.startSync()
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching { graph.advancedSystemsEngine.checkProactiveScheduledBriefing() }
+        }
     }
 
     fun dismissScreenShareRequest() {
@@ -1136,6 +1330,216 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissBanner() { _statusBanner.value = null }
+
+    // ==================== 4 Advanced Systems Actions ====================
+
+    fun saveWorkflowPipeline(
+        nameBn: String,
+        triggerType: WorkflowTriggerType,
+        keywordFilter: String,
+        aiStepType: WorkflowAiStepType,
+        customInstruction: String,
+        actionType: WorkflowActionType
+    ) {
+        val cleanName = nameBn.trim()
+        if (cleanName.isBlank()) {
+            _statusBanner.value = "ওয়ার্কফ্লোর একটি নাম লিখুন।"
+            return
+        }
+        viewModelScope.launch {
+            graph.settingsRepository.upsertWorkflowPipeline(
+                AgentWorkflowPipeline(
+                    id = UUID.randomUUID().toString(),
+                    nameBn = cleanName,
+                    triggerType = triggerType,
+                    triggerKeywordFilter = keywordFilter.trim(),
+                    aiStepType = aiStepType,
+                    customAiInstruction = customInstruction.trim(),
+                    actionType = actionType,
+                    enabled = true
+                )
+            )
+            _statusBanner.value = "নতুন AI ওয়ার্কফ্লো পাইপলাইন সেভ হয়েছে ✅"
+        }
+    }
+
+    fun toggleWorkflowPipeline(id: String) {
+        viewModelScope.launch { graph.settingsRepository.toggleWorkflowPipeline(id) }
+    }
+
+    fun deleteWorkflowPipeline(id: String) {
+        viewModelScope.launch {
+            graph.settingsRepository.deleteWorkflowPipeline(id)
+            _statusBanner.value = "ওয়ার্কফ্লো মুছে ফেলা হয়েছে।"
+        }
+    }
+
+    fun runWorkflowPipelineNow(pipeline: AgentWorkflowPipeline, inputText: String) {
+        if (_isWorkflowBusy.value) return
+        val cleanInput = inputText.trim()
+        if (cleanInput.isBlank()) {
+            _statusBanner.value = "টেস্ট চালানোর জন্য নিচে কিছু মেসেজ বা তথ্য লিখুন।"
+            return
+        }
+        _isWorkflowBusy.value = true
+        viewModelScope.launch {
+            try {
+                val res = graph.advancedSystemsEngine.runWorkflowPipeline(pipeline, cleanInput, "ম্যানুয়াল টেস্ট")
+                _statusBanner.value = res.fold(
+                    onSuccess = { "'${pipeline.nameBn}' সফলভাবে সম্পন্ন হয়েছে (${pipeline.actionType.labelBn}) ✅" },
+                    onFailure = { "ওয়ার্কফ্লো ব্যর্থ: ${it.localizedMessage}" }
+                )
+            } finally {
+                _isWorkflowBusy.value = false
+            }
+        }
+    }
+
+    fun createCustomAiBot(
+        nameBn: String,
+        roleTitleBn: String,
+        specialtyTag: String,
+        systemPrompt: String,
+        accentColorHex: Long
+    ) {
+        val cleanName = nameBn.trim()
+        val cleanPrompt = systemPrompt.trim()
+        if (cleanName.isBlank() || cleanPrompt.isBlank()) {
+            _statusBanner.value = "বটের নাম ও সিস্টেম নিয়মাবলি লিখুন।"
+            return
+        }
+        viewModelScope.launch {
+            graph.settingsRepository.upsertCustomAiBot(
+                CustomAiBot(
+                    id = UUID.randomUUID().toString(),
+                    nameBn = cleanName,
+                    roleTitleBn = roleTitleBn.trim().ifBlank { "কাস্টম স্পেশালিস্ট" },
+                    specialtyTag = specialtyTag.trim().ifBlank { "AI এজেন্ট" },
+                    systemPrompt = cleanPrompt,
+                    accentColorHex = accentColorHex
+                )
+            )
+            _statusBanner.value = "'$cleanName' বট স্টুডিওতে তৈরি হয়েছে ✅"
+        }
+    }
+
+    fun deleteCustomAiBot(id: String) {
+        viewModelScope.launch {
+            graph.settingsRepository.deleteCustomAiBot(id)
+            _statusBanner.value = "কাস্টম বট মুছে ফেলা হয়েছে।"
+        }
+    }
+
+    fun runCustomAiBotTask(bot: CustomAiBot, prompt: String) {
+        if (_isCustomBotBusy.value) return
+        val cleanPrompt = prompt.trim()
+        if (cleanPrompt.isBlank()) {
+            _statusBanner.value = "বটের জন্য কাজের নির্দেশনা লিখুন।"
+            return
+        }
+        _isCustomBotBusy.value = true
+        _statusBanner.value = "${bot.nameBn} কাজটি তৈরি করছে..."
+        viewModelScope.launch {
+            try {
+                val res = graph.advancedSystemsEngine.executeCustomBotTask(bot, cleanPrompt)
+                _statusBanner.value = res.fold(
+                    onSuccess = { "${bot.nameBn}-এর উত্তর টাস্ক বক্সে সেভ হয়েছে ✅" },
+                    onFailure = { "বট কাজ করতে পারেনি: ${it.localizedMessage}" }
+                )
+            } finally {
+                _isCustomBotBusy.value = false
+            }
+        }
+    }
+
+    fun setScamShieldEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            graph.settingsRepository.setScamShieldEnabled(enabled)
+            _statusBanner.value = if (enabled) "রিয়েল-টাইম স্ক্যাম শিল্ড চালু হয়েছে 🛡️" else "স্ক্যাম শিল্ড বন্ধ করা হয়েছে।"
+        }
+    }
+
+    fun scanTextOrUrlForScam(rawText: String) {
+        if (_isScamScanBusy.value) return
+        val clean = rawText.trim()
+        if (clean.isBlank()) {
+            _statusBanner.value = "পরীক্ষা করার জন্য SMS বা সন্দেহজনক লিংক পেস্ট করুন।"
+            return
+        }
+        _isScamScanBusy.value = true
+        viewModelScope.launch {
+            try {
+                val res = graph.advancedSystemsEngine.analyzeForScamAndPhishing(
+                    sourceApp = "ম্যানুয়াল স্ক্যানার",
+                    sender = "ব্যবহারকারী",
+                    text = clean,
+                    saveEvenIfSafe = true,
+                    alertUserIfRisky = true
+                )
+                res.onSuccess { entry ->
+                    _lastScamScanResult.value = entry
+                    _statusBanner.value = "${entry.riskLevel.labelBn}: ${entry.scamCategoryBn}"
+                }.onFailure { err ->
+                    _statusBanner.value = "স্ক্যান ব্যর্থ: ${err.localizedMessage}"
+                }
+            } finally {
+                _isScamScanBusy.value = false
+            }
+        }
+    }
+
+    fun deleteScamAlert(id: String) {
+        viewModelScope.launch { graph.settingsRepository.deleteScamAlert(id) }
+    }
+
+    fun clearScamAlerts() {
+        viewModelScope.launch {
+            graph.settingsRepository.clearScamAlerts()
+            _lastScamScanResult.value = null
+            _statusBanner.value = "স্ক্যাম লগ পরিষ্কার করা হয়েছে।"
+        }
+    }
+
+    fun generateDailyBriefingNow(period: BriefingPeriod, speakAloud: Boolean) {
+        if (_isBriefingBusy.value) return
+        _isBriefingBusy.value = true
+        _statusBanner.value = "প্রিয়া আপনার স্মার্ট ব্রিফিং তৈরি করছে..."
+        viewModelScope.launch {
+            try {
+                val res = graph.advancedSystemsEngine.generateDailyBriefing(
+                    period = period,
+                    speakAloud = speakAloud,
+                    postNotification = false
+                )
+                _statusBanner.value = res.fold(
+                    onSuccess = { "${period.labelBn} প্রস্তুত হয়েছে ✨" },
+                    onFailure = { "ব্রিফিং তৈরি ব্যর্থ: ${it.localizedMessage}" }
+                )
+            } finally {
+                _isBriefingBusy.value = false
+            }
+        }
+    }
+
+    fun speakDailyBriefing(item: DailyBriefingItem) {
+        graph.speechAnnouncer.speak("${item.headlineBn}। ${item.summaryBodyBn}".take(360), flushCurrent = true)
+    }
+
+    fun deleteDailyBriefing(id: String) {
+        viewModelScope.launch { graph.settingsRepository.deleteDailyBriefing(id) }
+    }
+
+    fun updateBriefingSchedule(
+        morningEnabled: Boolean,
+        morningHour: Int,
+        nightEnabled: Boolean,
+        nightHour: Int
+    ) {
+        viewModelScope.launch {
+            graph.settingsRepository.updateBriefingSchedule(morningEnabled, morningHour, nightEnabled, nightHour)
+            _statusBanner.value = "সকাল ও রাতের ব্রিফিং সময়সূচি সেভ হয়েছে ✅"
+        }
+    }
 
     private fun decodeUriBitmap(uri: Uri): Bitmap? {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {

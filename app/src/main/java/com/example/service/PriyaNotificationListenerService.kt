@@ -12,6 +12,7 @@ import com.example.data.AutoReplyMediaType
 import com.example.data.AutoReplyStatus
 import com.example.data.CapturedMessage
 import com.example.data.MessageRole
+import com.example.data.WorkflowTriggerType
 import com.example.device.GalleryMediaHelper
 import com.example.di.PriyaAppGraph
 import com.example.finance.FinanceNotificationParser
@@ -99,14 +100,42 @@ class PriyaNotificationListenerService : NotificationListenerService() {
         val rawTitle = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
         val rawBody = (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
             ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.trim().orEmpty()
+        val isOngoingOrSummary = (notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0 ||
+            (notification.flags and Notification.FLAG_ONGOING_EVENT) != 0
+        val isOwnApp = sbn.packageName == packageName
 
-        // Auto-track MFS (bKash/Nagad/Rocket/Bank) transactions from notifications
+        // Auto-track MFS (bKash/Nagad/Rocket/Bank) transactions from notifications & trigger finance workflows
         val parsedFinance = FinanceNotificationParser.parseFromNotification(sbn.packageName, rawTitle, rawBody)
-        if (parsedFinance != null) {
+        if (parsedFinance != null && !isOwnApp) {
             scope.launch {
                 val graph = PriyaAppGraph.get(applicationContext)
                 if (graph.settingsRepository.getCurrentSettings().financeAutoTrackEnabled) {
                     graph.settingsRepository.addFinanceTransaction(parsedFinance)
+                }
+                graph.advancedSystemsEngine.evaluateMatchingWorkflows(
+                    triggerType = WorkflowTriggerType.FINANCE_ALERT,
+                    inputText = "$rawTitle — $rawBody",
+                    senderLabel = parsedFinance.provider
+                )
+            }
+        }
+
+        // Real-Time Scam & Phishing Shield across SMS, messaging, and general notifications
+        val combinedSignalText = "$rawTitle $rawBody".trim()
+        if (!isOwnApp && !isOngoingOrSummary && combinedSignalText.length >= 10) {
+            val engine = PriyaAppGraph.get(applicationContext).advancedSystemsEngine
+            if (engine.hasSuspiciousScamSignals(combinedSignalText)) {
+                scope.launch {
+                    val graph = PriyaAppGraph.get(applicationContext)
+                    if (graph.settingsRepository.getCurrentSettings().scamShieldEnabled) {
+                        graph.advancedSystemsEngine.analyzeForScamAndPhishing(
+                            sourceApp = supportedApps[sbn.packageName] ?: sbn.packageName.substringAfterLast('.'),
+                            sender = rawTitle.ifBlank { "অজানা প্রেরক" },
+                            text = combinedSignalText,
+                            saveEvenIfSafe = false,
+                            alertUserIfRisky = true
+                        )
+                    }
                 }
             }
         }
@@ -160,6 +189,12 @@ class PriyaNotificationListenerService : NotificationListenerService() {
                 matchedRelationLabel = matchedProfile?.relation?.labelBn
             )
             AppStateBus.recordCapturedMessage(captured, replyAction)
+
+            graph.advancedSystemsEngine.evaluateMatchingWorkflows(
+                triggerType = WorkflowTriggerType.INCOMING_MESSAGE,
+                inputText = messageText,
+                senderLabel = "$sender ($appLabel)"
+            )
 
             if (settings.autoSpeakIncomingMessages) {
                 graph.speechAnnouncer.speak("$appLabel-এ $sender মেসেজ দিয়েছে: $messageText")

@@ -77,6 +77,22 @@ class AssistantSettingsRepository(private val context: Context) {
         val CUSTOM_OUTFIT_2_PATH = stringPreferencesKey("custom_outfit_2_path")
         val AVATAR_HOME_ANIM_ENABLED = booleanPreferencesKey("avatar_home_anim_enabled")
         val FLOATING_CHARACTER_ENABLED = booleanPreferencesKey("floating_character_enabled")
+        val OMNICHANNEL_MESSAGES_JSON = stringPreferencesKey("omnichannel_messages_json")
+        val OMNICHANNEL_CHANNELS_JSON = stringPreferencesKey("omnichannel_channels_json")
+        val SAVED_AI_KEYS_JSON = stringPreferencesKey("saved_ai_keys_json")
+        val ACTIVE_CUSTOM_AI_KEY_ID = stringPreferencesKey("active_custom_ai_key_id")
+        val SELECTED_BUILT_IN_MODEL_ID = stringPreferencesKey("selected_built_in_model_id")
+        val SCAM_SHIELD_ENABLED = booleanPreferencesKey("scam_shield_enabled")
+        val MORNING_BRIEFING_ENABLED = booleanPreferencesKey("morning_briefing_enabled")
+        val MORNING_BRIEFING_HOUR = intPreferencesKey("morning_briefing_hour")
+        val NIGHT_BRIEFING_ENABLED = booleanPreferencesKey("night_briefing_enabled")
+        val NIGHT_BRIEFING_HOUR = intPreferencesKey("night_briefing_hour")
+        val LAST_MORNING_BRIEFING_DATE = stringPreferencesKey("last_morning_briefing_date")
+        val LAST_NIGHT_BRIEFING_DATE = stringPreferencesKey("last_night_briefing_date")
+        val WORKFLOW_PIPELINES_JSON = stringPreferencesKey("workflow_pipelines_json")
+        val CUSTOM_AI_BOTS_JSON = stringPreferencesKey("custom_ai_bots_json")
+        val SCAM_ALERTS_JSON = stringPreferencesKey("scam_alerts_json")
+        val DAILY_BRIEFINGS_JSON = stringPreferencesKey("daily_briefings_json")
     }
 
     val settingsFlow: Flow<AssistantSettings> = context.assistantDataStore.data.map { prefs ->
@@ -121,7 +137,16 @@ class AssistantSettingsRepository(private val context: Context) {
             customOutfit1Path = prefs[Keys.CUSTOM_OUTFIT_1_PATH] ?: "",
             customOutfit2Path = prefs[Keys.CUSTOM_OUTFIT_2_PATH] ?: "",
             avatarHomeAnimEnabled = prefs[Keys.AVATAR_HOME_ANIM_ENABLED] ?: true,
-            floatingCharacterEnabled = prefs[Keys.FLOATING_CHARACTER_ENABLED] ?: false
+            floatingCharacterEnabled = prefs[Keys.FLOATING_CHARACTER_ENABLED] ?: false,
+            activeCustomAiKeyId = prefs[Keys.ACTIVE_CUSTOM_AI_KEY_ID] ?: "",
+            selectedBuiltInModelId = prefs[Keys.SELECTED_BUILT_IN_MODEL_ID] ?: BuiltInFreeAiModel.AUTO_SMART.id,
+            scamShieldEnabled = prefs[Keys.SCAM_SHIELD_ENABLED] ?: true,
+            morningBriefingEnabled = prefs[Keys.MORNING_BRIEFING_ENABLED] ?: true,
+            morningBriefingHour = (prefs[Keys.MORNING_BRIEFING_HOUR] ?: 8).coerceIn(4, 12),
+            nightBriefingEnabled = prefs[Keys.NIGHT_BRIEFING_ENABLED] ?: true,
+            nightBriefingHour = (prefs[Keys.NIGHT_BRIEFING_HOUR] ?: 21).coerceIn(17, 23),
+            lastMorningBriefingDate = prefs[Keys.LAST_MORNING_BRIEFING_DATE] ?: "",
+            lastNightBriefingDate = prefs[Keys.LAST_NIGHT_BRIEFING_DATE] ?: ""
         )
     }
 
@@ -946,5 +971,516 @@ class AssistantSettingsRepository(private val context: Context) {
         }
         return arr.toString()
     }
+
+    val omnichannelMessagesFlow: Flow<List<OmnichannelMessage>> = context.assistantDataStore.data.map { prefs ->
+        parseOmnichannelMessages(prefs[Keys.OMNICHANNEL_MESSAGES_JSON])
+    }
+
+    suspend fun getCurrentOmnichannelMessages(): List<OmnichannelMessage> = omnichannelMessagesFlow.first()
+
+    suspend fun addOmnichannelMessage(msg: OmnichannelMessage) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseOmnichannelMessages(prefs[Keys.OMNICHANNEL_MESSAGES_JSON]).toMutableList()
+            current.add(0, msg)
+            prefs[Keys.OMNICHANNEL_MESSAGES_JSON] = serializeOmnichannelMessages(current.take(50))
+        }
+    }
+
+    private fun parseOmnichannelMessages(raw: String?): List<OmnichannelMessage> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                val platformId = obj.optString("platform", "whatsapp")
+                val platform = OmnichannelPlatform.entries.firstOrNull { it.id == platformId } ?: OmnichannelPlatform.WHATSAPP
+                OmnichannelMessage(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
+                    platform = platform,
+                    senderName = obj.optString("senderName", "অজানা"),
+                    messageText = obj.optString("messageText", ""),
+                    timestampMillis = obj.optLong("timestampMillis", System.currentTimeMillis()),
+                    isIncoming = obj.optBoolean("isIncoming", true),
+                    status = obj.optString("status", "সক্রিয়")
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeOmnichannelMessages(items: List<OmnichannelMessage>): String {
+        val arr = JSONArray()
+        items.forEach { m ->
+            arr.put(JSONObject().apply {
+                put("id", m.id)
+                put("platform", m.platform.id)
+                put("senderName", m.senderName)
+                put("messageText", m.messageText)
+                put("timestampMillis", m.timestampMillis)
+                put("isIncoming", m.isIncoming)
+                put("status", m.status)
+            })
+        }
+        return arr.toString()
+    }
+
+    val savedAiKeysFlow: Flow<List<SavedAiApiKey>> = context.assistantDataStore.data.map { prefs ->
+        parseSavedAiKeys(prefs[Keys.SAVED_AI_KEYS_JSON])
+    }
+
+    suspend fun getCurrentSavedAiKeys(): List<SavedAiApiKey> = savedAiKeysFlow.first()
+
+    suspend fun getActiveCustomAiKey(): SavedAiApiKey? {
+        val activeId = getCurrentSettings().activeCustomAiKeyId
+        if (activeId.isBlank()) return null
+        return getCurrentSavedAiKeys().firstOrNull {
+            it.id == activeId && it.status == ApiKeyStatus.ACTIVE
+        }
+    }
+
+    suspend fun setActiveCustomAiKeyId(keyId: String) {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.ACTIVE_CUSTOM_AI_KEY_ID] = keyId
+        }
+    }
+
+    suspend fun setSelectedBuiltInModelId(modelId: String) {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.SELECTED_BUILT_IN_MODEL_ID] = modelId
+            // Switching to a built-in free model makes it immediately active in chat
+            prefs[Keys.ACTIVE_CUSTOM_AI_KEY_ID] = ""
+        }
+    }
+
+    suspend fun upsertSavedAiKey(item: SavedAiApiKey) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseSavedAiKeys(prefs[Keys.SAVED_AI_KEYS_JSON]).toMutableList()
+            val idxByKey = current.indexOfFirst {
+                it.id == item.id || (it.apiKey == item.apiKey && it.provider == item.provider)
+            }
+            if (idxByKey >= 0) {
+                val preservedId = current[idxByKey].id
+                current[idxByKey] = item.copy(
+                    id = preservedId,
+                    addedAtMillis = current[idxByKey].addedAtMillis
+                )
+            } else {
+                current.add(0, item)
+            }
+            prefs[Keys.SAVED_AI_KEYS_JSON] = serializeSavedAiKeys(current)
+        }
+    }
+
+    suspend fun updateSavedAiKeyModel(keyId: String, selectedModel: String) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = parseSavedAiKeys(prefs[Keys.SAVED_AI_KEYS_JSON]).map {
+                if (it.id == keyId) it.copy(selectedModel = selectedModel.trim()) else it
+            }
+            prefs[Keys.SAVED_AI_KEYS_JSON] = serializeSavedAiKeys(updated)
+        }
+    }
+
+    suspend fun deleteSavedAiKey(keyId: String) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = parseSavedAiKeys(prefs[Keys.SAVED_AI_KEYS_JSON]).filterNot { it.id == keyId }
+            prefs[Keys.SAVED_AI_KEYS_JSON] = serializeSavedAiKeys(updated)
+            if (prefs[Keys.ACTIVE_CUSTOM_AI_KEY_ID] == keyId) {
+                prefs[Keys.ACTIVE_CUSTOM_AI_KEY_ID] = ""
+            }
+        }
+    }
+
+    private fun parseSavedAiKeys(raw: String?): List<SavedAiApiKey> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                val modelsArr = obj.optJSONArray("discoveredModels")
+                val models = if (modelsArr != null) {
+                    (0 until modelsArr.length()).map { mIdx -> modelsArr.optString(mIdx) }.filter { it.isNotBlank() }
+                } else emptyList()
+                val provider = AiKeyProvider.fromId(obj.optString("provider", "unknown"))
+                SavedAiApiKey(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
+                    label = obj.optString("label", provider.displayNameBn),
+                    provider = provider,
+                    apiKey = obj.optString("apiKey", ""),
+                    customBaseUrl = obj.optString("customBaseUrl", ""),
+                    selectedModel = obj.optString("selectedModel", provider.defaultModel),
+                    discoveredModels = models,
+                    status = ApiKeyStatus.fromName(obj.optString("status", ApiKeyStatus.REJECTED.name)),
+                    statusMessageBn = obj.optString("statusMessageBn", ""),
+                    httpCode = obj.optInt("httpCode", 0),
+                    latencyMs = obj.optLong("latencyMs", 0L),
+                    lastCheckedMillis = obj.optLong("lastCheckedMillis", System.currentTimeMillis()),
+                    addedAtMillis = obj.optLong("addedAtMillis", System.currentTimeMillis())
+                )
+            }.filter { it.apiKey.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeSavedAiKeys(items: List<SavedAiApiKey>): String {
+        val arr = JSONArray()
+        items.forEach { k ->
+            val modelsArr = JSONArray()
+            k.discoveredModels.forEach { modelsArr.put(it) }
+            arr.put(JSONObject().apply {
+                put("id", k.id)
+                put("label", k.label)
+                put("provider", k.provider.id)
+                put("apiKey", k.apiKey)
+                put("customBaseUrl", k.customBaseUrl)
+                put("selectedModel", k.selectedModel)
+                put("discoveredModels", modelsArr)
+                put("status", k.status.name)
+                put("statusMessageBn", k.statusMessageBn)
+                put("httpCode", k.httpCode)
+                put("latencyMs", k.latencyMs)
+                put("lastCheckedMillis", k.lastCheckedMillis)
+                put("addedAtMillis", k.addedAtMillis)
+            })
+        }
+        return arr.toString()
+    }
+
+    // ==================== 4 Advanced Systems Storage ====================
+
+    val workflowPipelinesFlow: Flow<List<AgentWorkflowPipeline>> = context.assistantDataStore.data.map { prefs ->
+        parseWorkflowPipelines(prefs[Keys.WORKFLOW_PIPELINES_JSON])
+    }
+
+    val customAiBotsFlow: Flow<List<CustomAiBot>> = context.assistantDataStore.data.map { prefs ->
+        parseCustomAiBots(prefs[Keys.CUSTOM_AI_BOTS_JSON])
+    }
+
+    val scamAlertsFlow: Flow<List<ScamAlertEntry>> = context.assistantDataStore.data.map { prefs ->
+        parseScamAlerts(prefs[Keys.SCAM_ALERTS_JSON])
+    }
+
+    val dailyBriefingsFlow: Flow<List<DailyBriefingItem>> = context.assistantDataStore.data.map { prefs ->
+        parseDailyBriefings(prefs[Keys.DAILY_BRIEFINGS_JSON])
+    }
+
+    suspend fun getCurrentWorkflowPipelines(): List<AgentWorkflowPipeline> = workflowPipelinesFlow.first()
+    suspend fun getCurrentCustomAiBots(): List<CustomAiBot> = customAiBotsFlow.first()
+    suspend fun getCurrentScamAlerts(): List<ScamAlertEntry> = scamAlertsFlow.first()
+    suspend fun getCurrentDailyBriefings(): List<DailyBriefingItem> = dailyBriefingsFlow.first()
+
+    suspend fun setScamShieldEnabled(enabled: Boolean) {
+        context.assistantDataStore.edit { it[Keys.SCAM_SHIELD_ENABLED] = enabled }
+    }
+
+    suspend fun updateBriefingSchedule(
+        morningEnabled: Boolean,
+        morningHour: Int,
+        nightEnabled: Boolean,
+        nightHour: Int
+    ) {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.MORNING_BRIEFING_ENABLED] = morningEnabled
+            prefs[Keys.MORNING_BRIEFING_HOUR] = morningHour.coerceIn(4, 12)
+            prefs[Keys.NIGHT_BRIEFING_ENABLED] = nightEnabled
+            prefs[Keys.NIGHT_BRIEFING_HOUR] = nightHour.coerceIn(17, 23)
+        }
+    }
+
+    suspend fun markBriefingDateDelivered(period: BriefingPeriod, dateKey: String) {
+        context.assistantDataStore.edit { prefs ->
+            when (period) {
+                BriefingPeriod.MORNING -> prefs[Keys.LAST_MORNING_BRIEFING_DATE] = dateKey
+                BriefingPeriod.NIGHT -> prefs[Keys.LAST_NIGHT_BRIEFING_DATE] = dateKey
+                BriefingPeriod.ON_DEMAND -> Unit
+            }
+        }
+    }
+
+    suspend fun upsertWorkflowPipeline(pipeline: AgentWorkflowPipeline) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseWorkflowPipelines(prefs[Keys.WORKFLOW_PIPELINES_JSON]).toMutableList()
+            val idx = current.indexOfFirst { it.id == pipeline.id }
+            if (idx >= 0) {
+                current[idx] = pipeline
+            } else {
+                current.add(0, pipeline)
+            }
+            prefs[Keys.WORKFLOW_PIPELINES_JSON] = serializeWorkflowPipelines(current.take(30))
+        }
+    }
+
+    suspend fun toggleWorkflowPipeline(id: String) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = parseWorkflowPipelines(prefs[Keys.WORKFLOW_PIPELINES_JSON]).map {
+                if (it.id == id) it.copy(enabled = !it.enabled) else it
+            }
+            prefs[Keys.WORKFLOW_PIPELINES_JSON] = serializeWorkflowPipelines(updated)
+        }
+    }
+
+    suspend fun deleteWorkflowPipeline(id: String) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = parseWorkflowPipelines(prefs[Keys.WORKFLOW_PIPELINES_JSON]).filterNot { it.id == id }
+            prefs[Keys.WORKFLOW_PIPELINES_JSON] = serializeWorkflowPipelines(updated)
+        }
+    }
+
+    suspend fun recordWorkflowExecution(id: String, summaryBn: String) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = parseWorkflowPipelines(prefs[Keys.WORKFLOW_PIPELINES_JSON]).map {
+                if (it.id == id) {
+                    it.copy(
+                        runCount = it.runCount + 1,
+                        lastRunMillis = System.currentTimeMillis(),
+                        lastRunSummaryBn = summaryBn.take(280)
+                    )
+                } else it
+            }
+            prefs[Keys.WORKFLOW_PIPELINES_JSON] = serializeWorkflowPipelines(updated)
+        }
+    }
+
+    suspend fun upsertCustomAiBot(bot: CustomAiBot) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseCustomAiBots(prefs[Keys.CUSTOM_AI_BOTS_JSON]).toMutableList()
+            val idx = current.indexOfFirst { it.id == bot.id }
+            if (idx >= 0) {
+                current[idx] = bot
+            } else {
+                current.add(0, bot)
+            }
+            prefs[Keys.CUSTOM_AI_BOTS_JSON] = serializeCustomAiBots(current.take(50))
+        }
+    }
+
+    suspend fun deleteCustomAiBot(id: String) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = parseCustomAiBots(prefs[Keys.CUSTOM_AI_BOTS_JSON]).filterNot { it.id == id }
+            prefs[Keys.CUSTOM_AI_BOTS_JSON] = serializeCustomAiBots(updated)
+        }
+    }
+
+    suspend fun addScamAlert(entry: ScamAlertEntry) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseScamAlerts(prefs[Keys.SCAM_ALERTS_JSON]).toMutableList()
+            val dup = current.any {
+                it.originalText == entry.originalText &&
+                    kotlin.math.abs(it.timestampMillis - entry.timestampMillis) < 20_000L
+            }
+            if (!dup) {
+                current.add(0, entry)
+                prefs[Keys.SCAM_ALERTS_JSON] = serializeScamAlerts(current.take(60))
+            }
+        }
+    }
+
+    suspend fun deleteScamAlert(id: String) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = parseScamAlerts(prefs[Keys.SCAM_ALERTS_JSON]).filterNot { it.id == id }
+            prefs[Keys.SCAM_ALERTS_JSON] = serializeScamAlerts(updated)
+        }
+    }
+
+    suspend fun clearScamAlerts() {
+        context.assistantDataStore.edit { it[Keys.SCAM_ALERTS_JSON] = "[]" }
+    }
+
+    suspend fun addDailyBriefing(item: DailyBriefingItem) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseDailyBriefings(prefs[Keys.DAILY_BRIEFINGS_JSON]).toMutableList()
+            current.add(0, item)
+            prefs[Keys.DAILY_BRIEFINGS_JSON] = serializeDailyBriefings(current.take(25))
+        }
+    }
+
+    suspend fun deleteDailyBriefing(id: String) {
+        context.assistantDataStore.edit { prefs ->
+            val updated = parseDailyBriefings(prefs[Keys.DAILY_BRIEFINGS_JSON]).filterNot { it.id == id }
+            prefs[Keys.DAILY_BRIEFINGS_JSON] = serializeDailyBriefings(updated)
+        }
+    }
+
+    private fun defaultStarterWorkflows(): List<AgentWorkflowPipeline> = listOf(
+        AgentWorkflowPipeline(
+            id = "wf_default_msg_summary",
+            nameBn = "মেসেজ এলে সারসংক্ষেপ ও রিমাইন্ডার",
+            triggerType = WorkflowTriggerType.INCOMING_MESSAGE,
+            triggerKeywordFilter = "",
+            aiStepType = WorkflowAiStepType.EXTRACT_TASKS,
+            customAiInstruction = "",
+            actionType = WorkflowActionType.CREATE_REMINDER,
+            enabled = false
+        ),
+        AgentWorkflowPipeline(
+            id = "wf_default_finance_note",
+            nameBn = "টাকা নোটিফিকেশন → নোট সেভ",
+            triggerType = WorkflowTriggerType.FINANCE_ALERT,
+            triggerKeywordFilter = "",
+            aiStepType = WorkflowAiStepType.SUMMARIZE_BN,
+            customAiInstruction = "",
+            actionType = WorkflowActionType.SAVE_VOICE_NOTE,
+            enabled = true
+        )
+    )
+
+    private fun parseWorkflowPipelines(raw: String?): List<AgentWorkflowPipeline> {
+        if (raw == null) return defaultStarterWorkflows()
+        if (raw.isBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                AgentWorkflowPipeline(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
+                    nameBn = obj.optString("nameBn", "কাস্টম ওয়ার্কফ্লো"),
+                    triggerType = WorkflowTriggerType.fromId(obj.optString("triggerType", "manual_run")),
+                    triggerKeywordFilter = obj.optString("triggerKeywordFilter", ""),
+                    aiStepType = WorkflowAiStepType.fromId(obj.optString("aiStepType", "summarize_bn")),
+                    customAiInstruction = obj.optString("customAiInstruction", ""),
+                    actionType = WorkflowActionType.fromId(obj.optString("actionType", "save_note")),
+                    enabled = obj.optBoolean("enabled", true),
+                    runCount = obj.optInt("runCount", 0),
+                    lastRunMillis = obj.optLong("lastRunMillis", 0L),
+                    lastRunSummaryBn = obj.optString("lastRunSummaryBn", "")
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeWorkflowPipelines(items: List<AgentWorkflowPipeline>): String {
+        val arr = JSONArray()
+        items.forEach { w ->
+            arr.put(JSONObject().apply {
+                put("id", w.id)
+                put("nameBn", w.nameBn)
+                put("triggerType", w.triggerType.id)
+                put("triggerKeywordFilter", w.triggerKeywordFilter)
+                put("aiStepType", w.aiStepType.id)
+                put("customAiInstruction", w.customAiInstruction)
+                put("actionType", w.actionType.id)
+                put("enabled", w.enabled)
+                put("runCount", w.runCount)
+                put("lastRunMillis", w.lastRunMillis)
+                put("lastRunSummaryBn", w.lastRunSummaryBn)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun parseCustomAiBots(raw: String?): List<CustomAiBot> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                CustomAiBot(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
+                    nameBn = obj.optString("nameBn", "কাস্টম বট"),
+                    roleTitleBn = obj.optString("roleTitleBn", "স্পেশালিস্ট"),
+                    specialtyTag = obj.optString("specialtyTag", "কাস্টম"),
+                    systemPrompt = obj.optString("systemPrompt", ""),
+                    accentColorHex = obj.optLong("accentColorHex", 0xFF2DD4BFL),
+                    createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeCustomAiBots(items: List<CustomAiBot>): String {
+        val arr = JSONArray()
+        items.forEach { b ->
+            arr.put(JSONObject().apply {
+                put("id", b.id)
+                put("nameBn", b.nameBn)
+                put("roleTitleBn", b.roleTitleBn)
+                put("specialtyTag", b.specialtyTag)
+                put("systemPrompt", b.systemPrompt)
+                put("accentColorHex", b.accentColorHex)
+                put("createdAtMillis", b.createdAtMillis)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun parseScamAlerts(raw: String?): List<ScamAlertEntry> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                val urlsArr = obj.optJSONArray("detectedUrls")
+                val urls = if (urlsArr != null) {
+                    (0 until urlsArr.length()).mapNotNull { uIdx -> urlsArr.optString(uIdx).takeIf { it.isNotBlank() } }
+                } else emptyList()
+                ScamAlertEntry(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
+                    sourceApp = obj.optString("sourceApp", "Notification"),
+                    senderLabel = obj.optString("senderLabel", "অজানা"),
+                    originalText = obj.optString("originalText", ""),
+                    riskLevel = ThreatRiskLevel.fromId(obj.optString("riskLevel", "suspicious")),
+                    scamCategoryBn = obj.optString("scamCategoryBn", "সন্দেহজনক বার্তা"),
+                    explanationBn = obj.optString("explanationBn", ""),
+                    detectedUrls = urls,
+                    timestampMillis = obj.optLong("timestampMillis", System.currentTimeMillis())
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeScamAlerts(items: List<ScamAlertEntry>): String {
+        val arr = JSONArray()
+        items.forEach { s ->
+            val urlsArr = JSONArray()
+            s.detectedUrls.forEach { urlsArr.put(it) }
+            arr.put(JSONObject().apply {
+                put("id", s.id)
+                put("sourceApp", s.sourceApp)
+                put("senderLabel", s.senderLabel)
+                put("originalText", s.originalText)
+                put("riskLevel", s.riskLevel.id)
+                put("scamCategoryBn", s.scamCategoryBn)
+                put("explanationBn", s.explanationBn)
+                put("detectedUrls", urlsArr)
+                put("timestampMillis", s.timestampMillis)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun parseDailyBriefings(raw: String?): List<DailyBriefingItem> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                DailyBriefingItem(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
+                    period = BriefingPeriod.fromId(obj.optString("period", "on_demand")),
+                    headlineBn = obj.optString("headlineBn", "স্মার্ট ব্রিফিং"),
+                    summaryBodyBn = obj.optString("summaryBodyBn", ""),
+                    pendingRemindersCount = obj.optInt("pendingRemindersCount", 0),
+                    todayExpenseBdt = obj.optDouble("todayExpenseBdt", 0.0),
+                    alertsCount = obj.optInt("alertsCount", 0),
+                    createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis())
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeDailyBriefings(items: List<DailyBriefingItem>): String {
+        val arr = JSONArray()
+        items.forEach { d ->
+            arr.put(JSONObject().apply {
+                put("id", d.id)
+                put("period", d.period.id)
+                put("headlineBn", d.headlineBn)
+                put("summaryBodyBn", d.summaryBodyBn)
+                put("pendingRemindersCount", d.pendingRemindersCount)
+                put("todayExpenseBdt", d.todayExpenseBdt)
+                put("alertsCount", d.alertsCount)
+                put("createdAtMillis", d.createdAtMillis)
+            })
+        }
+        return arr.toString()
+    }
 }
+
 

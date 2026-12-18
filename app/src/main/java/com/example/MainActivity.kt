@@ -160,6 +160,12 @@ fun PriyaAssistantApp(
     val capturedMessages by viewModel.capturedMessages.collectAsStateWithLifecycle()
     val contactProfiles by viewModel.contactProfiles.collectAsStateWithLifecycle()
     val autoReplyMediaPool by viewModel.autoReplyMediaPool.collectAsStateWithLifecycle()
+    val omnichannelMessages by viewModel.omnichannelMessages.collectAsStateWithLifecycle()
+    val savedAiKeys by viewModel.savedAiKeys.collectAsStateWithLifecycle()
+    val isCheckingAiKey by viewModel.isCheckingAiKey.collectAsStateWithLifecycle()
+    val lastKeyInspection by viewModel.lastKeyInspection.collectAsStateWithLifecycle()
+    val isSandboxTestingKey by viewModel.isSandboxTestingKey.collectAsStateWithLifecycle()
+    val sandboxTestReply by viewModel.sandboxTestReply.collectAsStateWithLifecycle()
     val wakeWordServiceRunning by viewModel.wakeWordServiceRunning.collectAsStateWithLifecycle()
     val wakeWordListening by viewModel.wakeWordListening.collectAsStateWithLifecycle()
     val floatingOrbVisible by viewModel.floatingOrbVisible.collectAsStateWithLifecycle()
@@ -192,6 +198,15 @@ fun PriyaAssistantApp(
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val incomingScreenShareRequest by viewModel.incomingScreenShareRequest.collectAsStateWithLifecycle()
     val isScreenSharingLocally by viewModel.isScreenSharingLocally.collectAsStateWithLifecycle()
+    val workflowPipelines by viewModel.workflowPipelines.collectAsStateWithLifecycle()
+    val isWorkflowBusy by viewModel.isWorkflowBusy.collectAsStateWithLifecycle()
+    val customAiBots by viewModel.customAiBots.collectAsStateWithLifecycle()
+    val isCustomBotBusy by viewModel.isCustomBotBusy.collectAsStateWithLifecycle()
+    val scamAlerts by viewModel.scamAlerts.collectAsStateWithLifecycle()
+    val isScamScanBusy by viewModel.isScamScanBusy.collectAsStateWithLifecycle()
+    val lastScamScanResult by viewModel.lastScamScanResult.collectAsStateWithLifecycle()
+    val dailyBriefings by viewModel.dailyBriefings.collectAsStateWithLifecycle()
+    val isBriefingBusy by viewModel.isBriefingBusy.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(PriyaTab.VOICE) }
     var requestedHubSection by remember { mutableStateOf<HubSection?>(null) }
@@ -589,6 +604,14 @@ fun PriyaAssistantApp(
                             requestedHubSection = HubSection.AVATAR_STUDIO
                             currentTab = PriyaTab.HUB
                         },
+                        savedAiKeys = savedAiKeys,
+                        onSelectBuiltInFreeModel = { viewModel.selectBuiltInFreeModel(it) },
+                        onSelectCustomAiKey = { viewModel.setActiveCustomAiKey(it) },
+                        onActivateExternalPreset = { viewModel.activateExternalPresetIfAvailable(it) },
+                        onOpenAiModelHub = {
+                            requestedHubSection = HubSection.AI_API_VAULT
+                            currentTab = PriyaTab.HUB
+                        },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -701,6 +724,53 @@ fun PriyaAssistantApp(
                         onPinHomeWidget = { viewModel.requestPinPriyaHomeWidget() },
                         onSetWallpaper = { viewModel.setWallpaperFromSelectedAvatar(it) },
                         onTestCharacterMotion = { viewModel.testAvatarSpeechAndMotion() },
+                        omnichannelMessages = omnichannelMessages,
+                        onAddOmnichannelMessage = { p, s, t -> viewModel.addOmnichannelMessage(p, s, t) },
+                        savedAiKeys = savedAiKeys,
+                        isCheckingAiKey = isCheckingAiKey,
+                        lastKeyInspection = lastKeyInspection,
+                        isSandboxTestingKey = isSandboxTestingKey,
+                        sandboxTestReply = sandboxTestReply,
+                        onDetectAiKeyHint = { key, url -> viewModel.detectAiKeyHint(key, url) },
+                        onInspectAndAddAiKey = { key, label, url, prov -> viewModel.inspectAndAddAiKey(key, label, url, prov) },
+                        onReverifyAiKey = { viewModel.reverifySavedAiKey(it) },
+                        onSetActiveCustomAiKey = { viewModel.setActiveCustomAiKey(it) },
+                        onUpdateAiKeyModel = { id, m -> viewModel.updateSavedAiKeyModel(id, m) },
+                        onDeleteAiKey = { viewModel.deleteSavedAiKey(it) },
+                        onTestSandboxWithKey = { item, p -> viewModel.testSandboxWithSavedKey(item, p) },
+                        onClearKeyInspection = { viewModel.clearKeyInspectionState() },
+                        onSelectBuiltInFreeModel = { viewModel.selectBuiltInFreeModel(it) },
+                        onActivateExternalPreset = { viewModel.activateExternalPresetIfAvailable(it) },
+                        workflowPipelines = workflowPipelines,
+                        isWorkflowBusy = isWorkflowBusy,
+                        onSaveWorkflowPipeline = { n, t, kw, ai, instr, act ->
+                            viewModel.saveWorkflowPipeline(n, t, kw, ai, instr, act)
+                        },
+                        onToggleWorkflowPipeline = { viewModel.toggleWorkflowPipeline(it) },
+                        onDeleteWorkflowPipeline = { viewModel.deleteWorkflowPipeline(it) },
+                        onRunWorkflowPipelineNow = { wf, inp -> viewModel.runWorkflowPipelineNow(wf, inp) },
+                        customAiBots = customAiBots,
+                        isCustomBotBusy = isCustomBotBusy,
+                        onCreateCustomAiBot = { n, r, tag, prompt, col ->
+                            viewModel.createCustomAiBot(n, r, tag, prompt, col)
+                        },
+                        onDeleteCustomAiBot = { viewModel.deleteCustomAiBot(it) },
+                        onRunCustomAiBotTask = { bot, p -> viewModel.runCustomAiBotTask(bot, p) },
+                        scamAlerts = scamAlerts,
+                        isScamScanBusy = isScamScanBusy,
+                        lastScamScanResult = lastScamScanResult,
+                        onToggleScamShield = { viewModel.setScamShieldEnabled(it) },
+                        onScanTextOrUrlForScam = { viewModel.scanTextOrUrlForScam(it) },
+                        onDeleteScamAlert = { viewModel.deleteScamAlert(it) },
+                        onClearScamAlerts = { viewModel.clearScamAlerts() },
+                        dailyBriefings = dailyBriefings,
+                        isBriefingBusy = isBriefingBusy,
+                        onGenerateDailyBriefingNow = { period, speak -> viewModel.generateDailyBriefingNow(period, speak) },
+                        onSpeakDailyBriefing = { viewModel.speakDailyBriefing(it) },
+                        onDeleteDailyBriefing = { viewModel.deleteDailyBriefing(it) },
+                        onUpdateBriefingSchedule = { mEn, mHr, nEn, nHr ->
+                            viewModel.updateBriefingSchedule(mEn, mHr, nEn, nHr)
+                        },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -775,6 +845,10 @@ fun PriyaAssistantApp(
                         onToggleAntiNoiseStrict = { viewModel.setAntiNoiseStrictMode(it) },
                         onOpenVoiceLockHub = {
                             requestedHubSection = HubSection.SECURITY
+                            currentTab = PriyaTab.HUB
+                        },
+                        onOpenAiApiVault = {
+                            requestedHubSection = HubSection.AI_API_VAULT
                             currentTab = PriyaTab.HUB
                         },
                         onRequestMicAndNotifPermissions = requestMicAndNotif,

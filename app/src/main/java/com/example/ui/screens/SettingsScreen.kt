@@ -97,6 +97,7 @@ fun SettingsScreen(
     onToggleOwnerVoiceLock: (Boolean) -> Unit,
     onToggleAntiNoiseStrict: (Boolean) -> Unit,
     onOpenVoiceLockHub: () -> Unit,
+    onOpenAiApiVault: () -> Unit = {},
     onRequestMicAndNotifPermissions: () -> Unit,
     onRequestCallContactsPermissions: () -> Unit,
     onRequestLocationPermissions: () -> Unit,
@@ -741,6 +742,45 @@ fun SettingsScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+
+        item {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = MidnightCard,
+                modifier = Modifier
+                    .widthIn(max = 680.dp)
+                    .fillMaxWidth()
+                    .border(1.dp, PriyaTeal.copy(alpha = 0.45f), RoundedCornerShape(22.dp))
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Text(
+                        text = "ইউনিভার্সাল AI API Key ভল্ট",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "OpenAI, Claude, Gemini, Groq, OpenRouter বা যেকোনো AI API Key যাচাই করে আনলিমিটেড যোগ করুন ও চ্যাটে ব্যবহার করুন।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Button(
+                        onClick = onOpenAiApiVault,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = PriyaTeal,
+                            contentColor = MidnightVoid
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .minimumInteractiveComponentSize()
+                            .testTag("settings_open_ai_vault_btn")
+                    ) {
+                        Text("AI API ভল্ট খুলুন")
                     }
                 }
             }

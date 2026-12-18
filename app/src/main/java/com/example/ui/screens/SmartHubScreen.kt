@@ -63,13 +63,34 @@ import com.example.data.VoiceNote
 import com.example.device.PriyaWallpaperTarget
 import com.example.ui.SystemPermissionsStatus
 import com.example.ui.VoiceEnrollmentUiState
+import com.example.ui.screens.hub.smartHubAiApiVaultSection
 import com.example.ui.screens.hub.smartHubAiSquadSection
 import com.example.ui.screens.hub.smartHubAiVisionSection
 import com.example.ui.screens.hub.smartHubAutomationSection
 import com.example.ui.screens.hub.smartHubAvatarStudioSection
+import com.example.ui.screens.hub.smartHubBriefingSection
+import com.example.ui.screens.hub.smartHubCustomBotsSection
 import com.example.ui.screens.hub.smartHubFinanceSection
+import com.example.ui.screens.hub.smartHubOmnichannelSection
 import com.example.ui.screens.hub.smartHubRemoteControlSection
+import com.example.ui.screens.hub.smartHubScamShieldSection
 import com.example.ui.screens.hub.smartHubSecuritySection
+import com.example.ui.screens.hub.smartHubWorkflowSection
+import com.example.data.AgentWorkflowPipeline
+import com.example.data.AiKeyProvider
+import com.example.data.BriefingPeriod
+import com.example.data.BuiltInFreeAiModel
+import com.example.data.CustomAiBot
+import com.example.data.DailyBriefingItem
+import com.example.data.FreeTierExternalModelPreset
+import com.example.data.KeyInspectionResult
+import com.example.data.OmnichannelMessage
+import com.example.data.OmnichannelPlatform
+import com.example.data.SavedAiApiKey
+import com.example.data.ScamAlertEntry
+import com.example.data.WorkflowActionType
+import com.example.data.WorkflowAiStepType
+import com.example.data.WorkflowTriggerType
 import com.example.ui.theme.MidnightSurfaceVariant
 import com.example.ui.theme.MidnightVoid
 import com.example.ui.theme.PriyaAmber
@@ -81,12 +102,18 @@ import com.example.ui.theme.TextSecondary
 
 enum class HubSection(val labelBn: String, val tag: String) {
     AVATAR_STUDIO("পোশাক ও হোম স্টুডিও", "hub_sec_avatar"),
+    AI_API_VAULT("AI API ভল্ট", "hub_sec_api_vault"),
+    WORKFLOWS("AI ওয়ার্কফ্লো", "hub_sec_workflows"),
+    CUSTOM_BOTS("কাস্টম বট স্টুডিও", "hub_sec_custom_bots"),
+    SCAM_SHIELD("স্ক্যাম শিল্ড", "hub_sec_scam_shield"),
+    SMART_BRIEFING("ডেইলি ব্রিফিং", "hub_sec_briefing"),
     AI_SQUAD("৪টি এআই স্কোয়াড", "hub_sec_squad"),
     AI_VISION("এআই ও ভিশন", "hub_sec_ai"),
     SECURITY("নিরাপত্তা ও SOS", "hub_sec_security"),
     FINANCE("ফিন্যান্স ও নোটস", "hub_sec_finance"),
     AUTOMATION("রুটিন ও মেমোরি", "hub_sec_auto"),
-    REMOTE("রিমোট কন্ট্রোল", "hub_sec_remote")
+    REMOTE("রিমোট কন্ট্রোল", "hub_sec_remote"),
+    OMNICHANNEL("ওমনিচ্যানেল হাব", "hub_sec_omnichannel")
 }
 
 @Composable
@@ -199,6 +226,47 @@ fun SmartHubScreen(
     onPinHomeWidget: () -> Unit = {},
     onSetWallpaper: (PriyaWallpaperTarget) -> Unit = {},
     onTestCharacterMotion: () -> Unit = {},
+    omnichannelMessages: List<OmnichannelMessage> = emptyList(),
+    onAddOmnichannelMessage: (OmnichannelPlatform, String, String) -> Unit = { _, _, _ -> },
+    savedAiKeys: List<SavedAiApiKey> = emptyList(),
+    isCheckingAiKey: Boolean = false,
+    lastKeyInspection: KeyInspectionResult? = null,
+    isSandboxTestingKey: Boolean = false,
+    sandboxTestReply: String? = null,
+    onDetectAiKeyHint: (String, String) -> AiKeyProvider = { _, _ -> AiKeyProvider.UNKNOWN },
+    onInspectAndAddAiKey: (String, String, String, AiKeyProvider?) -> Unit = { _, _, _, _ -> },
+    onReverifyAiKey: (SavedAiApiKey) -> Unit = {},
+    onSetActiveCustomAiKey: (String) -> Unit = {},
+    onUpdateAiKeyModel: (String, String) -> Unit = { _, _ -> },
+    onDeleteAiKey: (String) -> Unit = {},
+    onTestSandboxWithKey: (SavedAiApiKey, String) -> Unit = { _, _ -> },
+    onClearKeyInspection: () -> Unit = {},
+    onSelectBuiltInFreeModel: (BuiltInFreeAiModel) -> Unit = {},
+    onActivateExternalPreset: (FreeTierExternalModelPreset) -> Boolean = { false },
+    workflowPipelines: List<AgentWorkflowPipeline> = emptyList(),
+    isWorkflowBusy: Boolean = false,
+    onSaveWorkflowPipeline: (String, WorkflowTriggerType, String, WorkflowAiStepType, String, WorkflowActionType) -> Unit = { _, _, _, _, _, _ -> },
+    onToggleWorkflowPipeline: (String) -> Unit = {},
+    onDeleteWorkflowPipeline: (String) -> Unit = {},
+    onRunWorkflowPipelineNow: (AgentWorkflowPipeline, String) -> Unit = { _, _ -> },
+    customAiBots: List<CustomAiBot> = emptyList(),
+    isCustomBotBusy: Boolean = false,
+    onCreateCustomAiBot: (String, String, String, String, Long) -> Unit = { _, _, _, _, _ -> },
+    onDeleteCustomAiBot: (String) -> Unit = {},
+    onRunCustomAiBotTask: (CustomAiBot, String) -> Unit = { _, _ -> },
+    scamAlerts: List<ScamAlertEntry> = emptyList(),
+    isScamScanBusy: Boolean = false,
+    lastScamScanResult: ScamAlertEntry? = null,
+    onToggleScamShield: (Boolean) -> Unit = {},
+    onScanTextOrUrlForScam: (String) -> Unit = {},
+    onDeleteScamAlert: (String) -> Unit = {},
+    onClearScamAlerts: () -> Unit = {},
+    dailyBriefings: List<DailyBriefingItem> = emptyList(),
+    isBriefingBusy: Boolean = false,
+    onGenerateDailyBriefingNow: (BriefingPeriod, Boolean) -> Unit = { _, _ -> },
+    onSpeakDailyBriefing: (DailyBriefingItem) -> Unit = {},
+    onDeleteDailyBriefing: (String) -> Unit = {},
+    onUpdateBriefingSchedule: (Boolean, Int, Boolean, Int) -> Unit = { _, _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var activeSection by remember { mutableStateOf(requestedSection ?: HubSection.AVATAR_STUDIO) }
@@ -418,6 +486,70 @@ fun SmartHubScreen(
                 onStartLocalScreenShare = onStartLocalScreenShare,
                 onStopLocalScreenShare = onStopLocalScreenShare,
                 onSendCommand = onSendRemoteCommand
+            )
+
+            HubSection.OMNICHANNEL -> smartHubOmnichannelSection(
+                omnichannelMessages = omnichannelMessages,
+                onAddOmnichannelMessage = onAddOmnichannelMessage
+            )
+
+            HubSection.AI_API_VAULT -> smartHubAiApiVaultSection(
+                settings = settings,
+                savedAiKeys = savedAiKeys,
+                isCheckingAiKey = isCheckingAiKey,
+                lastKeyInspection = lastKeyInspection,
+                isSandboxTestingKey = isSandboxTestingKey,
+                sandboxTestReply = sandboxTestReply,
+                onDetectKeyHint = onDetectAiKeyHint,
+                onInspectAndAddKey = onInspectAndAddAiKey,
+                onReverifyKey = onReverifyAiKey,
+                onSetActiveCustomAiKey = onSetActiveCustomAiKey,
+                onUpdateKeyModel = onUpdateAiKeyModel,
+                onDeleteKey = onDeleteAiKey,
+                onTestSandboxWithKey = onTestSandboxWithKey,
+                onClearInspection = onClearKeyInspection,
+                onSelectBuiltInFreeModel = onSelectBuiltInFreeModel,
+                onActivateExternalPreset = onActivateExternalPreset
+            )
+
+            HubSection.WORKFLOWS -> smartHubWorkflowSection(
+                pipelines = workflowPipelines,
+                isWorkflowBusy = isWorkflowBusy,
+                onSavePipeline = onSaveWorkflowPipeline,
+                onTogglePipeline = onToggleWorkflowPipeline,
+                onDeletePipeline = onDeleteWorkflowPipeline,
+                onRunPipelineNow = onRunWorkflowPipelineNow
+            )
+
+            HubSection.CUSTOM_BOTS -> smartHubCustomBotsSection(
+                customBots = customAiBots,
+                squadTasks = squadTasks,
+                isCustomBotBusy = isCustomBotBusy,
+                onCreateBot = onCreateCustomAiBot,
+                onDeleteBot = onDeleteCustomAiBot,
+                onRunBotTask = onRunCustomAiBotTask,
+                onDeleteTask = onDeleteSquadTask
+            )
+
+            HubSection.SCAM_SHIELD -> smartHubScamShieldSection(
+                settings = settings,
+                scamAlerts = scamAlerts,
+                isScamScanBusy = isScamScanBusy,
+                lastScamScanResult = lastScamScanResult,
+                onToggleScamShield = onToggleScamShield,
+                onScanTextOrUrl = onScanTextOrUrlForScam,
+                onDeleteScamAlert = onDeleteScamAlert,
+                onClearScamAlerts = onClearScamAlerts
+            )
+
+            HubSection.SMART_BRIEFING -> smartHubBriefingSection(
+                settings = settings,
+                briefings = dailyBriefings,
+                isBriefingBusy = isBriefingBusy,
+                onGenerateBriefingNow = onGenerateDailyBriefingNow,
+                onSpeakBriefing = onSpeakDailyBriefing,
+                onDeleteBriefing = onDeleteDailyBriefing,
+                onUpdateSchedule = onUpdateBriefingSchedule
             )
         }
     }

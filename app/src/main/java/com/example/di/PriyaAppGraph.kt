@@ -1,10 +1,12 @@
 package com.example.di
 
 import android.content.Context
+import com.example.ai.AdvancedSystemsEngine
 import com.example.ai.AssistantToolRegistry
 import com.example.ai.PriyaAdvancedAiService
 import com.example.ai.PriyaImageGenerator
 import com.example.ai.PriyaLiveVoiceManager
+import com.example.ai.UniversalAiKeyManager
 import com.example.ai.configureAppCheck
 import com.example.automation.SmartAutomationManager
 import com.example.data.AssistantSettingsRepository
@@ -54,6 +56,12 @@ class PriyaAppGraph private constructor(context: Context) {
     val advancedAiService = PriyaAdvancedAiService(appContext)
     val imageGenerator = PriyaImageGenerator(appContext)
     val aiSquadManager = com.example.ai.AiSquadManager(appContext, settingsRepository)
+    val advancedSystemsEngine = AdvancedSystemsEngine(
+        context = appContext,
+        settingsRepository = settingsRepository,
+        reminderScheduler = reminderScheduler,
+        speechAnnouncer = speechAnnouncer
+    )
 
     val toolRegistry = AssistantToolRegistry(
         context = appContext,
@@ -70,12 +78,15 @@ class PriyaAppGraph private constructor(context: Context) {
         aiSquadManager = aiSquadManager
     )
 
+    val universalAiKeyManager = UniversalAiKeyManager(settingsRepository)
+
     val voiceManager = PriyaLiveVoiceManager(
         context = appContext,
         settingsRepository = settingsRepository,
         toolRegistry = toolRegistry,
         sosGuardianManager = sosGuardianManager,
-        voiceBiometricEngine = voiceBiometricEngine
+        voiceBiometricEngine = voiceBiometricEngine,
+        universalAiKeyManager = universalAiKeyManager
     )
     val appLockOverlayManager = AppLockOverlayManager(appContext, settingsRepository)
     val floatingOrbManager = FloatingOrbManager(appContext, settingsRepository, voiceManager)
