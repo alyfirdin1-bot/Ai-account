@@ -250,6 +250,7 @@ fun SmartHubScreen(
     onTestSandboxWithKey: (SavedAiApiKey, String) -> Unit = { _, _ -> },
     onClearKeyInspection: () -> Unit = {},
     onSelectBuiltInFreeModel: (BuiltInFreeAiModel) -> Unit = {},
+    onToggleAlwaysLiveWebSearch: (Boolean) -> Unit = {},
     onActivateExternalPreset: (FreeTierExternalModelPreset) -> Boolean = { false },
     workflowPipelines: List<AgentWorkflowPipeline> = emptyList(),
     isWorkflowBusy: Boolean = false,
@@ -557,6 +558,7 @@ fun SmartHubScreen(
                 onTestSandboxWithKey = onTestSandboxWithKey,
                 onClearInspection = onClearKeyInspection,
                 onSelectBuiltInFreeModel = onSelectBuiltInFreeModel,
+                onToggleAlwaysLiveWebSearch = onToggleAlwaysLiveWebSearch,
                 onActivateExternalPreset = onActivateExternalPreset
             )
 

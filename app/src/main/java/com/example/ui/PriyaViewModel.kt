@@ -298,6 +298,17 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun setAlwaysLiveWebSearch(enabled: Boolean) {
+        viewModelScope.launch {
+            graph.settingsRepository.setAlwaysLiveWebSearch(enabled)
+            _statusBanner.value = if (enabled) {
+                "রিয়েল-টাইম Google ইন্টারনেট সার্চ চালু ও সেভ করা হয়েছে ✅"
+            } else {
+                "অটো Google ইন্টারনেট সার্চ বন্ধ করা হয়েছে (প্রয়োজনে এখনো সার্চ করবে)।"
+            }
+        }
+    }
+
     fun activateExternalPresetIfAvailable(preset: FreeTierExternalModelPreset): Boolean {
         val matchingKey = savedAiKeys.value.firstOrNull {
             it.provider == preset.provider && it.status == ApiKeyStatus.ACTIVE

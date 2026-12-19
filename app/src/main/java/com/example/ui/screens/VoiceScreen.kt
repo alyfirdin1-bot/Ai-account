@@ -71,6 +71,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -157,6 +159,7 @@ fun VoiceScreen(
     onOpenAvatarStudio: () -> Unit = {},
     savedAiKeys: List<SavedAiApiKey> = emptyList(),
     onSelectBuiltInFreeModel: (BuiltInFreeAiModel) -> Unit = {},
+    onToggleAlwaysLiveWebSearch: (Boolean) -> Unit = {},
     onSelectCustomAiKey: (String) -> Unit = {},
     onActivateExternalPreset: (FreeTierExternalModelPreset) -> Boolean = { false },
     onOpenAiModelHub: () -> Unit = {},
@@ -404,6 +407,7 @@ fun VoiceScreen(
                 onSelectBuiltInFreeModel(it)
                 showAiModelSwitcherDialog = false
             },
+            onToggleAlwaysLiveWebSearch = onToggleAlwaysLiveWebSearch,
             onSelectCustomAiKey = {
                 onSelectCustomAiKey(it)
                 showAiModelSwitcherDialog = false
@@ -1585,6 +1589,7 @@ private fun FreeAiModelSwitcherDialog(
     savedAiKeys: List<SavedAiApiKey>,
     onDismiss: () -> Unit,
     onSelectBuiltInFreeModel: (BuiltInFreeAiModel) -> Unit,
+    onToggleAlwaysLiveWebSearch: (Boolean) -> Unit,
     onSelectCustomAiKey: (String) -> Unit,
     onActivateExternalPreset: (FreeTierExternalModelPreset) -> Unit,
     onOpenAiModelHub: () -> Unit
@@ -1612,6 +1617,47 @@ private fun FreeAiModelSwitcherDialog(
                     .heightIn(max = 420.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                item {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (settings.alwaysLiveWebSearch) PriyaSky.copy(alpha = 0.14f) else MidnightVoid,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                if (settings.alwaysLiveWebSearch) PriyaSky.copy(alpha = 0.6f) else MidnightOutline,
+                                RoundedCornerShape(12.dp)
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "রিয়েল-টাইম Google ইন্টারনেট সার্চ",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (settings.alwaysLiveWebSearch) PriyaSky else TextPrimary
+                                )
+                                Text(
+                                    text = "সব প্রশ্নে ইন্টারনেট থেকে সূত্রসহ সাম্প্রতিক তথ্য আনবে।",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            Switch(
+                                checked = settings.alwaysLiveWebSearch,
+                                onCheckedChange = onToggleAlwaysLiveWebSearch,
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = MidnightVoid,
+                                    checkedTrackColor = PriyaSky
+                                ),
+                                modifier = Modifier.testTag("voice_live_web_search_switch")
+                            )
+                        }
+                    }
+                }
+
                 item {
                     Text(
                         text = "১. বিল্ট-ইন ১০০% ফ্রি মডেল (Key ছাড়াই সাথে সাথে চলবে):",

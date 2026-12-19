@@ -217,6 +217,39 @@ class PriyaLiveVoiceManager(
             systemInstruction = buildSystemPrompt(memories, settings)
         )
 
+    private fun createLiveSearchModel(
+        modelName: String,
+        level: ThinkingLevel,
+        memories: List<String>,
+        settings: AssistantSettings = cachedSettings,
+        useGoogleSearchTool: Boolean = true
+    ): GenerativeModel {
+        val memorySection = if (memories.isNotEmpty()) {
+            "\nইউজারের স্মার্ট মেমোরি: " + memories.take(8).joinToString(" | ")
+        } else ""
+        val liveInstruction = content {
+            text(
+                """
+                ${buildBehaviorPersonaDescription(settings)}
+                - তুমি Google-এর রিয়েল-টাইম ইন্টারনেট সার্চ-সক্ষম Gemini এআই ('প্রিয়া')।
+                - ইউজার যা জানতে চাইবে—খবর, দাম, খেলা, ব্যক্তি, প্রযুক্তি, আবহাওয়া, ইতিহাস, পণ্য বা যেকোনো সাধারণ প্রশ্ন—সবসময় Google Search / লাইভ ইন্টারনেট তথ্য ব্যবহার করে সাম্প্রতিক ও যাচাইকৃত উত্তর স্বাভাবিক ও স্পষ্ট বাংলায় দাও।
+                - কোনো তথ্য নিশ্চিত না হলে বা সার্চে না পাওয়া গেলে স্পষ্ট করে বলো, পুরোনো অনুমান দিবে না।$memorySection
+                """.trimIndent()
+            )
+        }
+        return Firebase.ai.generativeModel(
+            modelName = modelName,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+                maxOutputTokens = 1400
+            },
+            tools = if (useGoogleSearchTool) listOf(Tool.googleSearch()) else null,
+            systemInstruction = liveInstruction
+        )
+    }
+
     private fun createMediaChatModel(
         modelName: String,
         level: ThinkingLevel,
@@ -1023,25 +1056,29 @@ class PriyaLiveVoiceManager(
                 val streamEntryId = UUID.randomUUID().toString()
                 val historySnapshot = chatHistory.toList()
 
-                // Automatic real-time internet research for ALL chat models (built-in Gemini & Vault API keys)
-                val liveResearchBlock = if (liveCameraBitmap == null && LiveWebResearchService.shouldAutoResearch(effectiveText)) {
-                    AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool("ইন্টারনেটে লাইভ রিসার্চ চলছে..."))
-                    runCatching {
-                        val report = LiveWebResearchService.research(effectiveText, maxSources = 5)
-                        if (report.hasResults) {
-                            AppStateBus.appendConversation(
-                                MessageRole.TOOL,
-                                "লাইভ ওয়েব রিসার্চ: ${report.sources.size}টি সূত্র যাচাই করা হয়েছে"
-                            )
-                            report.toAiContextBlock()
-                        } else ""
-                    }.getOrDefault("")
-                } else ""
+                val chosenBuiltIn = BuiltInFreeAiModel.fromId(latestSettings.selectedBuiltInModelId)
+                val isDeviceCommand = LiveWebResearchService.isLikelyLocalDeviceCommand(effectiveText)
+                val wantsLiveGoogleSearch = liveCameraBitmap == null &&
+                    !isDeviceCommand &&
+                    (latestSettings.alwaysLiveWebSearch || chosenBuiltIn == BuiltInFreeAiModel.GEMINI_4_LIVE_WEB)
 
                 // Optional custom AI API key routing (with guaranteed Gemini fallback so the app never breaks)
                 if (liveCameraBitmap == null && universalAiKeyManager != null) {
                     val activeCustomKey = runCatching { settingsRepository.getActiveCustomAiKey() }.getOrNull()
                     if (activeCustomKey != null) {
+                        val liveResearchBlock = if (LiveWebResearchService.shouldAutoResearch(effectiveText, latestSettings.alwaysLiveWebSearch)) {
+                            AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool("ইন্টারনেটে লাইভ রিসার্চ চলছে..."))
+                            runCatching {
+                                val report = LiveWebResearchService.research(effectiveText, maxSources = 5)
+                                if (report.hasResults) {
+                                    AppStateBus.appendConversation(
+                                        MessageRole.TOOL,
+                                        "লাইভ ওয়েব রিসার্চ: ${report.sources.size}টি সূত্র যাচাই করা হয়েছে"
+                                    )
+                                    report.toAiContextBlock()
+                                } else ""
+                            }.getOrDefault("")
+                        } else ""
                         AppStateBus.updateLiveState(
                             LiveVoiceState.ProcessingTool("${activeCustomKey.provider.displayNameBn} থেকে উত্তর আসছে...")
                         )
@@ -1061,7 +1098,6 @@ class PriyaLiveVoiceManager(
                             userPrompt = effectiveText,
                             systemInstruction = "তুমি 'প্রিয়া' — ইউজারের প্রাণবন্ত বাংলা এআই সঙ্গী।\n$systemText\nসংক্ষিপ্ত, প্রাকৃতিক ও স্পষ্ট বাংলায় উত্তর দাও।",
                             historyPairs = customHistoryPairs,
-                            // Already researched above so we don't fetch twice
                             enableLiveResearch = false
                         )
                         val customReply = customResult.getOrNull()?.trim().orEmpty()
@@ -1080,82 +1116,181 @@ class PriyaLiveVoiceManager(
                     }
                 }
 
-                val chosenBuiltIn = BuiltInFreeAiModel.fromId(latestSettings.selectedBuiltInModelId)
-                val primaryModel = when {
-                    liveCameraBitmap != null && chosenBuiltIn == BuiltInFreeAiModel.AUTO_SMART ->
-                        createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories, latestSettings)
-                    chosenBuiltIn == BuiltInFreeAiModel.AUTO_SMART ->
-                        createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories, latestSettings)
-                    else ->
-                        createChatModel(chosenBuiltIn.apiModelName, resolveThinkingLevel(chosenBuiltIn), memories, latestSettings)
-                }
-                val fallbackModel = if (chosenBuiltIn.apiModelName == "gemini-3.5-flash-lite") {
-                    createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories, latestSettings)
-                } else {
-                    createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories, latestSettings)
-                }
                 val scaledCamera = liveCameraBitmap?.let { scaleBitmapIfNeeded(it, maxDim = 960) }
 
-                val replyText = runWithFallback(
-                    primary = primaryModel,
-                    fallback = fallbackModel,
-                    primaryTimeoutMs = if (scaledCamera != null) PRIMARY_VISION_TIMEOUT_MS else PRIMARY_CHAT_TIMEOUT_MS
-                ) { model ->
-                    val chat = model.startChat(history = historySnapshot)
-                    val overallReply = StringBuilder()
-
-                    suspend fun collectRound(stream: kotlinx.coroutines.flow.Flow<com.google.firebase.ai.type.GenerateContentResponse>): List<FunctionCallPart> {
-                        val calls = mutableListOf<FunctionCallPart>()
-                        stream.collect { chunk ->
-                            val delta = chunk.text
-                            if (!delta.isNullOrEmpty()) {
-                                overallReply.append(delta)
-                                AppStateBus.upsertStreamingPriyaMessage(streamEntryId, overallReply.toString())
-                            }
-                            if (chunk.functionCalls.isNotEmpty()) {
-                                calls.addAll(chunk.functionCalls)
-                            }
-                        }
-                        return calls
-                    }
-
-                    val promptWithResearch = if (liveResearchBlock.isNotBlank()) {
-                        "$liveResearchBlock\n\nব্যবহারকারীর প্রশ্ন: $effectiveText"
+                val replyText: String = if (wantsLiveGoogleSearch) {
+                    AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool("Google Search-এ রিয়েল-টাইম তথ্য খোঁজা হচ্ছে..."))
+                    val primarySearchName = if (chosenBuiltIn == BuiltInFreeAiModel.GEMINI_3_5_FLASH_LITE_INSTANT) {
+                        "gemini-3.5-flash-lite"
                     } else {
-                        effectiveText
+                        chosenBuiltIn.apiModelName.ifBlank { "gemini-4-hydrogen" }
                     }
-                    val firstContent = if (scaledCamera != null) {
-                        content("user") {
-                            image(scaledCamera)
-                            text("আমার লাইভ ক্যামেরা দেখে উত্তর দাও: $effectiveText")
-                        }
+                    val primarySearchLevel = resolveThinkingLevel(chosenBuiltIn)
+                    val fallbackSearchName = if (primarySearchName == "gemini-3.5-flash-lite") {
+                        "gemini-4-hydrogen"
                     } else {
-                        content("user") { text(promptWithResearch) }
+                        "gemini-3.5-flash-lite"
+                    }
+                    val fallbackSearchLevel = if (fallbackSearchName == "gemini-3.5-flash-lite") {
+                        ThinkingLevel.MINIMAL
+                    } else {
+                        ThinkingLevel.LOW
                     }
 
-                    var pendingCalls = collectRound(chat.sendMessageStream(firstContent))
-                    var guard = 0
-                    while (pendingCalls.isNotEmpty() && guard < 6) {
-                        guard++
-                        AppStateBus.updateLiveState(
-                            LiveVoiceState.ProcessingTool(pendingCalls.first().name)
-                        )
-                        val toolResponses = pendingCalls.map { call ->
-                            toolRegistry.execute(call)
+                    suspend fun streamGoogleSearch(modelName: String, level: ThinkingLevel): String {
+                        val collectedSources = LinkedHashMap<String, String>()
+                        val overall = StringBuilder()
+                        val searchContent = content("user") { text(effectiveText) }
+                        try {
+                            val liveModel = createLiveSearchModel(modelName, level, memories, latestSettings, useGoogleSearchTool = true)
+                            val chat = liveModel.startChat(history = historySnapshot)
+                            chat.sendMessageStream(searchContent).collect { chunk ->
+                                val delta = chunk.text
+                                if (!delta.isNullOrEmpty()) {
+                                    overall.append(delta)
+                                    AppStateBus.upsertStreamingPriyaMessage(streamEntryId, overall.toString())
+                                }
+                                chunk.candidates.firstOrNull()?.groundingMetadata?.groundingChunks?.forEach { gChunk ->
+                                    val web = gChunk.web
+                                    val label = web?.domain?.takeIf { it.isNotBlank() }
+                                        ?: web?.title?.takeIf { it.isNotBlank() }
+                                        ?: web?.uri?.takeIf { it.isNotBlank() }
+                                    val uri = web?.uri.orEmpty()
+                                    if (!label.isNullOrBlank() && label !in collectedSources) {
+                                        collectedSources[label] = uri
+                                    }
+                                }
+                            }
+                        } catch (e: ServerException) {
+                            val msg = e.message.orEmpty().lowercase()
+                            if ("400" in msg || "google_search" in msg || "grounding" in msg || "tool" in msg) {
+                                Log.w(TAG, "Model $modelName rejected Tool.googleSearch(); falling back to LiveWebResearchService.")
+                                val report = LiveWebResearchService.research(effectiveText, maxSources = 5)
+                                val groundedPrompt = if (report.hasResults) {
+                                    report.sources.forEach { src ->
+                                        val key = src.origin.ifBlank { src.title.take(28) }
+                                        if (key !in collectedSources) collectedSources[key] = src.url
+                                    }
+                                    "${report.toAiContextBlock()}\n\nব্যবহারকারীর প্রশ্ন: $effectiveText"
+                                } else {
+                                    effectiveText
+                                }
+                                val plainModel = createLiveSearchModel(modelName, level, memories, latestSettings, useGoogleSearchTool = false)
+                                val chat = plainModel.startChat(history = historySnapshot)
+                                chat.sendMessageStream(content("user") { text(groundedPrompt) }).collect { chunk ->
+                                    val delta = chunk.text
+                                    if (!delta.isNullOrEmpty()) {
+                                        overall.append(delta)
+                                        AppStateBus.upsertStreamingPriyaMessage(streamEntryId, overall.toString())
+                                    }
+                                }
+                            } else {
+                                throw e
+                            }
                         }
-                        val functionContent = content("user") {
-                            text("Tool execution results:\n" + toolResponses.joinToString("\n") {
-                                val partResp = it.response
-                                "Tool ${it.name}: $partResp"
-                            })
+
+                        var finalText = overall.toString().trim()
+                        if (collectedSources.isNotEmpty() && finalText.isNotBlank()) {
+                            AppStateBus.appendConversation(
+                                MessageRole.TOOL,
+                                "Google লাইভ সার্চ: ${collectedSources.size}টি রিয়েল-টাইম সূত্র"
+                            )
+                            val sourceLine = collectedSources.keys.take(4).joinToString(" • ")
+                            finalText = "$finalText\n\n🌐 লাইভ সূত্র: $sourceLine"
                         }
-                        if (overallReply.isNotEmpty() && !overallReply.endsWith("\n")) {
-                            overallReply.append("\n")
-                        }
-                        pendingCalls = collectRound(chat.sendMessageStream(functionContent))
+                        return finalText
                     }
 
-                    overallReply.toString().trim()
+                    try {
+                        withTimeout(PRIMARY_CHAT_TIMEOUT_MS) {
+                            streamGoogleSearch(primarySearchName, primarySearchLevel)
+                        }
+                    } catch (e: TimeoutCancellationException) {
+                        currentCoroutineContext().ensureActive()
+                        Log.w(TAG, "Primary Google Live Search timed out; failing over", e)
+                        withTimeout(FALLBACK_TIMEOUT_MS) {
+                            streamGoogleSearch(fallbackSearchName, fallbackSearchLevel)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        if (!isTransientAiFailure(e)) throw e
+                        Log.w(TAG, "Primary Google Live Search hit transient error; failing over", e)
+                        withTimeout(FALLBACK_TIMEOUT_MS) {
+                            streamGoogleSearch(fallbackSearchName, fallbackSearchLevel)
+                        }
+                    }
+                } else {
+                    val primaryModel = when {
+                        liveCameraBitmap != null && (chosenBuiltIn == BuiltInFreeAiModel.AUTO_SMART || chosenBuiltIn == BuiltInFreeAiModel.GEMINI_4_LIVE_WEB) ->
+                            createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories, latestSettings)
+                        chosenBuiltIn == BuiltInFreeAiModel.AUTO_SMART ->
+                            createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories, latestSettings)
+                        else ->
+                            createChatModel(chosenBuiltIn.apiModelName, resolveThinkingLevel(chosenBuiltIn), memories, latestSettings)
+                    }
+                    val fallbackModel = if (chosenBuiltIn.apiModelName == "gemini-3.5-flash-lite") {
+                        createChatModel("gemini-4-hydrogen", ThinkingLevel.LOW, memories, latestSettings)
+                    } else {
+                        createChatModel("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, memories, latestSettings)
+                    }
+
+                    runWithFallback(
+                        primary = primaryModel,
+                        fallback = fallbackModel,
+                        primaryTimeoutMs = if (scaledCamera != null) PRIMARY_VISION_TIMEOUT_MS else PRIMARY_CHAT_TIMEOUT_MS
+                    ) { model ->
+                        val chat = model.startChat(history = historySnapshot)
+                        val overallReply = StringBuilder()
+
+                        suspend fun collectRound(stream: kotlinx.coroutines.flow.Flow<com.google.firebase.ai.type.GenerateContentResponse>): List<FunctionCallPart> {
+                            val calls = mutableListOf<FunctionCallPart>()
+                            stream.collect { chunk ->
+                                val delta = chunk.text
+                                if (!delta.isNullOrEmpty()) {
+                                    overallReply.append(delta)
+                                    AppStateBus.upsertStreamingPriyaMessage(streamEntryId, overallReply.toString())
+                                }
+                                if (chunk.functionCalls.isNotEmpty()) {
+                                    calls.addAll(chunk.functionCalls)
+                                }
+                            }
+                            return calls
+                        }
+
+                        val firstContent = if (scaledCamera != null) {
+                            content("user") {
+                                image(scaledCamera)
+                                text("আমার লাইভ ক্যামেরা দেখে উত্তর দাও: $effectiveText")
+                            }
+                        } else {
+                            content("user") { text(effectiveText) }
+                        }
+
+                        var pendingCalls = collectRound(chat.sendMessageStream(firstContent))
+                        var guard = 0
+                        while (pendingCalls.isNotEmpty() && guard < 6) {
+                            guard++
+                            AppStateBus.updateLiveState(
+                                LiveVoiceState.ProcessingTool(pendingCalls.first().name)
+                            )
+                            val toolResponses = pendingCalls.map { call ->
+                                toolRegistry.execute(call)
+                            }
+                            val functionContent = content("user") {
+                                text("Tool execution results:\n" + toolResponses.joinToString("\n") {
+                                    val partResp = it.response
+                                    "Tool ${it.name}: $partResp"
+                                })
+                            }
+                            if (overallReply.isNotEmpty() && !overallReply.endsWith("\n")) {
+                                overallReply.append("\n")
+                            }
+                            pendingCalls = collectRound(chat.sendMessageStream(functionContent))
+                        }
+
+                        overallReply.toString().trim()
+                    }
                 }
 
                 if (replyText.isNotBlank()) {

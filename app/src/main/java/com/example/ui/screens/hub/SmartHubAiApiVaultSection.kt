@@ -47,6 +47,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -102,6 +104,7 @@ fun LazyListScope.smartHubAiApiVaultSection(
     onTestSandboxWithKey: (SavedAiApiKey, String) -> Unit,
     onClearInspection: () -> Unit,
     onSelectBuiltInFreeModel: (BuiltInFreeAiModel) -> Unit = {},
+    onToggleAlwaysLiveWebSearch: (Boolean) -> Unit = {},
     onActivateExternalPreset: (FreeTierExternalModelPreset) -> Boolean = { false }
 ) {
     item {
@@ -109,7 +112,8 @@ fun LazyListScope.smartHubAiApiVaultSection(
             settings = settings,
             savedAiKeys = savedAiKeys,
             onSelectBuiltInFreeModel = onSelectBuiltInFreeModel,
-            onSetActiveCustomAiKey = onSetActiveCustomAiKey
+            onSetActiveCustomAiKey = onSetActiveCustomAiKey,
+            onToggleAlwaysLiveWebSearch = onToggleAlwaysLiveWebSearch
         )
     }
 
@@ -279,7 +283,8 @@ private fun BuiltInFreeModelsSwitcherCard(
     settings: AssistantSettings,
     savedAiKeys: List<SavedAiApiKey>,
     onSelectBuiltInFreeModel: (BuiltInFreeAiModel) -> Unit,
-    onSetActiveCustomAiKey: (String) -> Unit
+    onSetActiveCustomAiKey: (String) -> Unit,
+    onToggleAlwaysLiveWebSearch: (Boolean) -> Unit
 ) {
     val activeCustom = savedAiKeys.firstOrNull {
         it.id == settings.activeCustomAiKeyId && it.status == ApiKeyStatus.ACTIVE
@@ -310,6 +315,48 @@ private fun BuiltInFreeModelsSwitcherCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = TextSecondary
             )
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = if (settings.alwaysLiveWebSearch) PriyaSky.copy(alpha = 0.12f) else MidnightVoid,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        if (settings.alwaysLiveWebSearch) PriyaSky.copy(alpha = 0.65f) else MidnightOutline,
+                        RoundedCornerShape(14.dp)
+                    )
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "রিয়েল-টাইম Google ইন্টারনেট সার্চ (সব প্রশ্নে)",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (settings.alwaysLiveWebSearch) PriyaSky else TextPrimary
+                        )
+                        Text(
+                            text = "চালু থাকলে যা বলবেন Google Search দিয়ে ইন্টারনেট থেকে সূত্রসহ সাম্প্রতিক তথ্য খুঁজে উত্তর দেবে।",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Switch(
+                        checked = settings.alwaysLiveWebSearch,
+                        onCheckedChange = onToggleAlwaysLiveWebSearch,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = MidnightVoid,
+                            checkedTrackColor = PriyaSky
+                        ),
+                        modifier = Modifier.testTag("always_live_web_search_switch")
+                    )
+                }
+            }
             Spacer(modifier = Modifier.height(10.dp))
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

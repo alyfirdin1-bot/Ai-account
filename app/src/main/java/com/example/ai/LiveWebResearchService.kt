@@ -105,20 +105,45 @@ object LiveWebResearchService {
     private val htmlTagRegex = Regex("<[^>]+>")
     private val whitespaceRegex = Regex("\\s+")
 
+    private val localActionCommandTokens = listOf(
+        "টর্চ", "ফ্ল্যাশলাইট", "লাইট অন", "লাইট অফ",
+        "ওয়াইফাই", "wifi", "ব্লুটুথ", "bluetooth",
+        "ভলিউম", "সাউন্ড", "মিউট", "কল ধর", "কল কাট", "ফোন কাট", "কল কর",
+        "অ্যালার্ম", "টাইমার", "রিমাইন্ডার", "হোম স্ক্রিন", "ব্যাক যাও",
+        "পোশাক", "অ্যাপ্রন", "কার্ডিগান", "ওয়ালপেপার",
+        "অ্যাপ খোল", "অ্যাপ বন্ধ", "মেমোরি", "নোট সেভ", "নোট লেখ",
+        "হিসাব", "খরচ যোগ", "আয় যোগ", "ছবি বানাও", "ছবি আঁক",
+        "ফোকাস মোড", "স্ক্রিন পড়", "স্ক্রিন অনুবাদ", "মেসেজ পাঠা", "এসএমএস পাঠা",
+        "open app", "close app", "flashlight", "torch", "set alarm", "set timer",
+        "volume up", "volume down", "mute", "call ", "make call", "sos"
+    )
+
+    /**
+     * Returns true when a prompt is a local phone/device/app-control command
+     * that must be handled by Android function-calling tools instead of web search.
+     */
+    fun isLikelyLocalDeviceCommand(rawPrompt: String): Boolean {
+        val clean = rawPrompt.trim().lowercase()
+        if (clean.isBlank()) return false
+        if (clean.length <= 26 && pureDeviceCommandPhrases.any { clean == it || clean.startsWith("$it ") }) {
+            return true
+        }
+        return localActionCommandTokens.any { token -> clean.contains(token) }
+    }
+
     /**
      * Returns true when a prompt should trigger automatic live internet research.
-     * Skips trivial greetings and pure local hardware commands to keep them instant.
+     * When [alwaysSearch] is enabled, every non-device-control prompt searches the live web.
      */
-    fun shouldAutoResearch(rawPrompt: String): Boolean {
+    fun shouldAutoResearch(rawPrompt: String, alwaysSearch: Boolean = false): Boolean {
         val clean = rawPrompt.trim().lowercase()
-        if (clean.length < 4) return false
-        if (clean.length <= 26 && pureDeviceCommandPhrases.any { clean == it || clean.startsWith("$it ") }) {
-            return false
-        }
+        if (clean.length < 3) return false
+        if (isLikelyLocalDeviceCommand(clean)) return false
+        if (alwaysSearch) return true
         if (clean.contains("http://") || clean.contains("https://") || clean.contains("?")) return true
         if (researchSignalTokens.any { token -> clean.contains(token) }) return true
         // Longer natural-language questions generally benefit from live context
-        return clean.length >= 28 && !pureDeviceCommandPhrases.any { clean.startsWith(it) }
+        return clean.length >= 28
     }
 
     suspend fun research(

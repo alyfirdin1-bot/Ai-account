@@ -600,6 +600,7 @@ fun PriyaAssistantApp(
                         },
                         savedAiKeys = savedAiKeys,
                         onSelectBuiltInFreeModel = { viewModel.selectBuiltInFreeModel(it) },
+                        onToggleAlwaysLiveWebSearch = { viewModel.setAlwaysLiveWebSearch(it) },
                         onSelectCustomAiKey = { viewModel.setActiveCustomAiKey(it) },
                         onActivateExternalPreset = { viewModel.activateExternalPresetIfAvailable(it) },
                         onOpenAiModelHub = {
@@ -920,6 +921,7 @@ private fun SmartHubTabRoute(
         onTestSandboxWithKey = { item, p -> viewModel.testSandboxWithSavedKey(item, p) },
         onClearKeyInspection = { viewModel.clearKeyInspectionState() },
         onSelectBuiltInFreeModel = { viewModel.selectBuiltInFreeModel(it) },
+        onToggleAlwaysLiveWebSearch = { viewModel.setAlwaysLiveWebSearch(it) },
         onActivateExternalPreset = { viewModel.activateExternalPresetIfAvailable(it) },
         workflowPipelines = workflowPipelines,
         isWorkflowBusy = isWorkflowBusy,

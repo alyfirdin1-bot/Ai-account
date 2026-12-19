@@ -82,6 +82,7 @@ class AssistantSettingsRepository(private val context: Context) {
         val SAVED_AI_KEYS_JSON = stringPreferencesKey("saved_ai_keys_json")
         val ACTIVE_CUSTOM_AI_KEY_ID = stringPreferencesKey("active_custom_ai_key_id")
         val SELECTED_BUILT_IN_MODEL_ID = stringPreferencesKey("selected_built_in_model_id")
+        val ALWAYS_LIVE_WEB_SEARCH = booleanPreferencesKey("always_live_web_search")
         val SCAM_SHIELD_ENABLED = booleanPreferencesKey("scam_shield_enabled")
         val MORNING_BRIEFING_ENABLED = booleanPreferencesKey("morning_briefing_enabled")
         val MORNING_BRIEFING_HOUR = intPreferencesKey("morning_briefing_hour")
@@ -144,7 +145,8 @@ class AssistantSettingsRepository(private val context: Context) {
             avatarHomeAnimEnabled = prefs[Keys.AVATAR_HOME_ANIM_ENABLED] ?: true,
             floatingCharacterEnabled = prefs[Keys.FLOATING_CHARACTER_ENABLED] ?: false,
             activeCustomAiKeyId = prefs[Keys.ACTIVE_CUSTOM_AI_KEY_ID] ?: "",
-            selectedBuiltInModelId = prefs[Keys.SELECTED_BUILT_IN_MODEL_ID] ?: BuiltInFreeAiModel.AUTO_SMART.id,
+            selectedBuiltInModelId = prefs[Keys.SELECTED_BUILT_IN_MODEL_ID] ?: BuiltInFreeAiModel.GEMINI_4_LIVE_WEB.id,
+            alwaysLiveWebSearch = prefs[Keys.ALWAYS_LIVE_WEB_SEARCH] ?: true,
             scamShieldEnabled = prefs[Keys.SCAM_SHIELD_ENABLED] ?: true,
             morningBriefingEnabled = prefs[Keys.MORNING_BRIEFING_ENABLED] ?: true,
             morningBriefingHour = (prefs[Keys.MORNING_BRIEFING_HOUR] ?: 8).coerceIn(4, 12),
@@ -1057,6 +1059,12 @@ class AssistantSettingsRepository(private val context: Context) {
             prefs[Keys.SELECTED_BUILT_IN_MODEL_ID] = modelId
             // Switching to a built-in free model makes it immediately active in chat
             prefs[Keys.ACTIVE_CUSTOM_AI_KEY_ID] = ""
+        }
+    }
+
+    suspend fun setAlwaysLiveWebSearch(enabled: Boolean) {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.ALWAYS_LIVE_WEB_SEARCH] = enabled
         }
     }
 

@@ -430,7 +430,8 @@ data class AssistantSettings(
     val avatarHomeAnimEnabled: Boolean = true,
     val floatingCharacterEnabled: Boolean = false,
     val activeCustomAiKeyId: String = "",
-    val selectedBuiltInModelId: String = "auto_smart",
+    val selectedBuiltInModelId: String = "gemini_4_live_web",
+    val alwaysLiveWebSearch: Boolean = true,
     val scamShieldEnabled: Boolean = true,
     val morningBriefingEnabled: Boolean = true,
     val morningBriefingHour: Int = 8,
@@ -490,8 +491,8 @@ enum class AiKeyProvider(
         id = "gemini",
         displayNameBn = "Google Gemini API (AI Studio)",
         aiCategoryBn = "নেটিভ মাল্টিমোডাল (টেক্সট, ছবি, অডিও, ভিডিও) এআই",
-        howItWorksBn = "এটি Google DeepMind-এর নেটিভ মাল্টিমোডাল এআই। এটি একই আর্কিটেকচারে লেখা, ছবি, অডিও ও বিশাল ডকুমেন্ট (লং-কনটেক্সট) প্রসেস করে দ্রুত ও নির্ভুল বাংলা ও ইংরেজি উত্তর দেয়।",
-        defaultModel = "gemini-2.5-flash",
+        howItWorksBn = "এটি Google DeepMind-এর নেটিভ মাল্টিমোডাল এআই। এটি একই আর্কিটেকচারে লেখা, ছবি, অডিও ও বিশাল ডকুমেন্ট প্রসেস করে এবং Google Search গ্রাউন্ডিং দিয়ে রিয়েল-টাইমে ইন্টারনেট থেকে নির্ভুল বাংলা ও ইংরেজি তথ্য দেয়।",
+        defaultModel = "gemini-4-hydrogen",
         defaultBaseUrl = "https://generativelanguage.googleapis.com/v1beta"
     ),
     ANTHROPIC(
@@ -639,6 +640,15 @@ enum class BuiltInFreeAiModel(
     val descriptionBn: String,
     val badgeBn: String
 ) {
+    GEMINI_4_LIVE_WEB(
+        id = "gemini_4_live_web",
+        apiModelName = "gemini-4-hydrogen",
+        thinkingLevelName = "LOW",
+        displayNameBn = "Google Gemini 4 Live Search (রিয়েল-টাইম ইন্টারনেট)",
+        shortChipBn = "Google লাইভ সার্চ",
+        descriptionBn = "Google-এর সর্বশেষ Gemini 4 Hydrogen + নেটিভ Google Search! আপনি যা বলবেন তা রিয়েল-টাইমে ইন্টারনেট থেকে সূত্রসহ খুঁজে বের করবে।",
+        badgeBn = "১০০% ফ্রি • ডিফল্ট • লাইভ সার্চ"
+    ),
     AUTO_SMART(
         id = "auto_smart",
         apiModelName = "gemini-3.5-flash-lite",
@@ -646,7 +656,7 @@ enum class BuiltInFreeAiModel(
         displayNameBn = "অটো স্মার্ট (ফ্ল্যাশ + হাইড্রোজেন)",
         shortChipBn = "অটো স্মার্ট",
         descriptionBn = "সাধারণ চ্যাটে আল্ট্রা-ফাস্ট Flash-Lite এবং জটিল/ক্যামেরার কাজে Gemini 4 Hydrogen স্বয়ংক্রিয়ভাবে ব্যবহার করে।",
-        badgeBn = "১০০% ফ্রি • ডিফল্ট"
+        badgeBn = "১০০% ফ্রি • স্মার্ট"
     ),
     GEMINI_4_HYDROGEN_FAST(
         id = "gemini_4_hydrogen_fast",
@@ -705,7 +715,7 @@ enum class BuiltInFreeAiModel(
 
     companion object {
         fun fromId(id: String): BuiltInFreeAiModel =
-            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: AUTO_SMART
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: GEMINI_4_LIVE_WEB
     }
 }
 

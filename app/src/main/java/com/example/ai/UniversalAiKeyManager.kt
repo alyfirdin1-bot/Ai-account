@@ -273,8 +273,8 @@ class UniversalAiKeyManager(
                         error(extractApiErrorMessage(resp.body) ?: "HTTP ${resp.code}")
                     }
                     val root = JSONObject(resp.body)
-                    val text = root.optJSONArray("candidates")
-                        ?.optJSONObject(0)
+                    val firstCandidate = root.optJSONArray("candidates")?.optJSONObject(0)
+                    val text = firstCandidate
                         ?.optJSONObject("content")
                         ?.optJSONArray("parts")
                         ?.optJSONObject(0)
@@ -282,7 +282,22 @@ class UniversalAiKeyManager(
                         .orEmpty()
                         .trim()
                     if (text.isBlank()) error("Gemini API থেকে কোনো উত্তর আসেনি।")
-                    text
+                    val chunks = firstCandidate
+                        ?.optJSONObject("groundingMetadata")
+                        ?.optJSONArray("groundingChunks")
+                    val sourceLabels = mutableListOf<String>()
+                    if (chunks != null) {
+                        for (i in 0 until chunks.length()) {
+                            val web = chunks.optJSONObject(i)?.optJSONObject("web") ?: continue
+                            val label = web.optString("title").trim().ifBlank { web.optString("uri").trim() }
+                            if (label.isNotBlank() && label !in sourceLabels) sourceLabels.add(label)
+                        }
+                    }
+                    if (sourceLabels.isNotEmpty()) {
+                        "$text\n\n🌐 লাইভ সূত্র: ${sourceLabels.take(4).joinToString(" • ")}"
+                    } else {
+                        text
+                    }
                 }
 
                 AiKeyProvider.ANTHROPIC -> {
@@ -581,7 +596,7 @@ class UniversalAiKeyManager(
             val cleaned = result.distinct().sortedWith(
                 compareBy<String>(
                     { !it.contains("6.3", true) && !it.contains("astra", true) },
-                    { !it.contains("gpt-5", true) && !it.contains("gpt-4o", true) && !it.contains("claude", true) && !it.contains("gemini-2.5", true) && !it.contains("llama-3.3", true) && !it.contains("grok", true) && !it.contains("deepseek", true) },
+                    { !it.contains("gpt-5", true) && !it.contains("gpt-4o", true) && !it.contains("claude", true) && !it.contains("gemini-4", true) && !it.contains("gemini-3.", true) && !it.contains("llama-3.3", true) && !it.contains("grok", true) && !it.contains("deepseek", true) },
                     { it.length }
                 )
             ).take(25)
@@ -593,7 +608,7 @@ class UniversalAiKeyManager(
         if (discovered.isEmpty()) return provider.defaultModel
         val preferredOrder = when (provider) {
             AiKeyProvider.OPENAI -> listOf("gpt-6.3-astra", "gpt-5", "gpt-4o", "gpt-4o-mini", "gpt-4.1-mini")
-            AiKeyProvider.GEMINI -> listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash")
+            AiKeyProvider.GEMINI -> listOf("gemini-4-hydrogen", "gemini-3.8-flash", "gemini-3.5-flash-lite")
             AiKeyProvider.ANTHROPIC -> listOf("claude-3-7-sonnet", "claude-3-5-sonnet", "claude-3-5-haiku")
             AiKeyProvider.GROQ -> listOf("llama-3.3-70b-versatile", "llama-3.1-8b-instant")
             AiKeyProvider.XAI -> listOf("grok-3", "grok-3-mini", "grok-2")
