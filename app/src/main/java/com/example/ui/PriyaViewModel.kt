@@ -206,12 +206,6 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     private val _isElevenLabsSfxBusy = MutableStateFlow(false)
     val isElevenLabsSfxBusy: StateFlow<Boolean> = _isElevenLabsSfxBusy.asStateFlow()
 
-    private val _elevenLabsQuota = MutableStateFlow<com.example.ai.ElevenLabsQuota?>(null)
-    val elevenLabsQuota: StateFlow<com.example.ai.ElevenLabsQuota?> = _elevenLabsQuota.asStateFlow()
-
-    private val _isElevenLabsSfxBusy = MutableStateFlow(false)
-    val isElevenLabsSfxBusy: StateFlow<Boolean> = _isElevenLabsSfxBusy.asStateFlow()
-
     private val _isCheckingAiKey = MutableStateFlow(false)
     val isCheckingAiKey: StateFlow<Boolean> = _isCheckingAiKey.asStateFlow()
 

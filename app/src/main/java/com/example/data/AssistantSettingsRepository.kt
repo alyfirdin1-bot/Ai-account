@@ -1548,12 +1548,6 @@ class AssistantSettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun setElevenLabsModelId(modelId: String) {
-        context.assistantDataStore.edit { prefs ->
-            prefs[Keys.ELEVENLABS_MODEL_ID] = modelId.ifBlank { "eleven_multilingual_v2" }
-        }
-    }
-
     suspend fun clearElevenLabsConfig() {
         context.assistantDataStore.edit { prefs ->
             prefs.remove(Keys.ELEVENLABS_API_KEY)
