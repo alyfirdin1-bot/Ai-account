@@ -777,6 +777,11 @@ private fun SmartHubTabRoute(
     val videoStudioBusyRoles by viewModel.videoStudioBusyRoles.collectAsStateWithLifecycle()
     val isVideoStudioPipelineBusy by viewModel.isVideoStudioPipelineBusy.collectAsStateWithLifecycle()
     val isVideoThumbBusy by viewModel.isVideoThumbBusy.collectAsStateWithLifecycle()
+    val isVideoExportingMp4 by viewModel.isVideoExportingMp4.collectAsStateWithLifecycle()
+    val videoExportProgress by viewModel.videoExportProgress.collectAsStateWithLifecycle()
+    val isAnalyzingRefVideo by viewModel.isAnalyzingRefVideo.collectAsStateWithLifecycle()
+    val pendingRefAnalysis by viewModel.lastRefVideoAnalysis.collectAsStateWithLifecycle()
+    val refVideoErrorBn by viewModel.refVideoErrorBn.collectAsStateWithLifecycle()
     val elevenLabsVoices by viewModel.elevenLabsVoices.collectAsStateWithLifecycle()
     val elevenLabsQuota by viewModel.elevenLabsQuota.collectAsStateWithLifecycle()
     val isElevenLabsBusy by viewModel.isElevenLabsBusy.collectAsStateWithLifecycle()
@@ -951,7 +956,12 @@ private fun SmartHubTabRoute(
         videoStudioBusyRoles = videoStudioBusyRoles,
         isVideoStudioPipelineBusy = isVideoStudioPipelineBusy,
         isVideoThumbBusy = isVideoThumbBusy,
+        isVideoExportingMp4 = isVideoExportingMp4,
+        videoExportProgress = videoExportProgress,
         activeCharacterVoices = activeCharacterVoices,
+        onExportVideoMp4 = { viewModel.exportProjectToMp4(it) },
+        onSaveVideoMp4ToGallery = { viewModel.saveExportedVideoToGallery(it) },
+        onShareVideoMp4 = { viewModel.shareExportedVideo(it) },
         onCreateAndStartVideoProject = { topic, plat, dur, mood, chars ->
             viewModel.createAndStartVideoProject(topic, plat, dur, mood, chars)
         },
@@ -966,6 +976,13 @@ private fun SmartHubTabRoute(
         onSpeakCharacterVoiceLine = { viewModel.speakCharacterVoiceLine(it) },
         onPlayAllCharacterVoices = { viewModel.playAllCharacterVoiceovers(it) },
         onStopVoiceoverPlayback = { viewModel.stopVoiceoverPlayback() },
+        isAnalyzingRefVideo = isAnalyzingRefVideo,
+        pendingRefAnalysis = pendingRefAnalysis,
+        refVideoErrorBn = refVideoErrorBn,
+        onAnalyzeReferenceLink = { url, notes, projectId ->
+            viewModel.analyzeReferenceVideoLink(url, notes, projectId)
+        },
+        onClearPendingRefAnalysis = { viewModel.clearReferenceVideoDraft() },
         elevenLabsVoices = elevenLabsVoices,
         elevenLabsQuota = elevenLabsQuota,
         isElevenLabsBusy = isElevenLabsBusy,

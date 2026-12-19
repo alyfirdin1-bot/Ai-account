@@ -188,6 +188,21 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     private val _isVideoThumbBusy = MutableStateFlow(false)
     val isVideoThumbBusy: StateFlow<Boolean> = _isVideoThumbBusy.asStateFlow()
 
+    private val _isVideoExportingMp4 = MutableStateFlow(false)
+    val isVideoExportingMp4: StateFlow<Boolean> = _isVideoExportingMp4.asStateFlow()
+
+    private val _videoExportProgress = MutableStateFlow(0f)
+    val videoExportProgress: StateFlow<Float> = _videoExportProgress.asStateFlow()
+
+    private val _isAnalyzingRefVideo = MutableStateFlow(false)
+    val isAnalyzingRefVideo: StateFlow<Boolean> = _isAnalyzingRefVideo.asStateFlow()
+
+    private val _lastRefVideoAnalysis = MutableStateFlow<com.example.ai.ReferenceVideoAnalysisResult?>(null)
+    val lastRefVideoAnalysis: StateFlow<com.example.ai.ReferenceVideoAnalysisResult?> = _lastRefVideoAnalysis.asStateFlow()
+
+    private val _refVideoErrorBn = MutableStateFlow("")
+    val refVideoErrorBn: StateFlow<String> = _refVideoErrorBn.asStateFlow()
+
     private val _elevenLabsVoices = MutableStateFlow<List<com.example.ai.ElevenLabsVoice>>(emptyList())
     val elevenLabsVoices: StateFlow<List<com.example.ai.ElevenLabsVoice>> = _elevenLabsVoices.asStateFlow()
 
@@ -1625,6 +1640,55 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun clearReferenceVideoDraft() {
+        _lastRefVideoAnalysis.value = null
+        _refVideoErrorBn.value = ""
+    }
+
+    fun analyzeReferenceVideoLink(
+        rawUrl: String,
+        extraNotes: String = "",
+        attachToProjectId: String? = null
+    ) {
+        val cleanUrl = rawUrl.trim()
+        if (cleanUrl.isBlank() || _isAnalyzingRefVideo.value) return
+        _isAnalyzingRefVideo.value = true
+        _refVideoErrorBn.value = ""
+        _statusBanner.value = "রেফারেন্স ভিডিও বিশ্লেষণ ও ১৮ AI-এর কাজ তৈরি হচ্ছে..."
+
+        viewModelScope.launch {
+            try {
+                val res = graph.referenceVideoAnalyzer.analyzeReferenceLink(cleanUrl, extraNotes)
+                res.onSuccess { analysis ->
+                    if (attachToProjectId != null) {
+                        val existing = graph.settingsRepository.getCurrentVideoStudioProjects()
+                            .firstOrNull { it.id == attachToProjectId }
+                        if (existing != null) {
+                            val updated = existing.copy(
+                                referenceVideoUrl = analysis.url,
+                                referenceVideoTitle = analysis.title,
+                                referenceThumbPath = analysis.localThumbPath,
+                                referenceBlueprintBn = analysis.summaryBlueprintBn,
+                                referenceRoleBriefs = analysis.roleBriefs
+                            )
+                            graph.settingsRepository.upsertVideoStudioProject(updated)
+                            _statusBanner.value = "রেফারেন্স ব্লুপ্রিন্ট যুক্ত হয়েছে! ১৮ জন AI-কে কাজ বুঝিয়ে দেওয়া হয়েছে।"
+                        }
+                    } else {
+                        _lastRefVideoAnalysis.value = analysis
+                        _statusBanner.value = "রেফারেন্স ভিডিও বিশ্লেষণ সম্পন্ন! ১৮ জন AI প্রস্তুত।"
+                    }
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "রেফারেন্স ভিডিও লিংক বিশ্লেষণ করা যায়নি।"
+                    _refVideoErrorBn.value = msg
+                    _statusBanner.value = msg
+                }
+            } finally {
+                _isAnalyzingRefVideo.value = false
+            }
+        }
+    }
+
     fun createAndStartVideoProject(
         topic: String,
         platform: com.example.data.VideoPlatform,
@@ -1635,6 +1699,7 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         val cleanTopic = topic.trim()
         if (cleanTopic.isBlank() || _isVideoStudioPipelineBusy.value) return
 
+        val refDraft = _lastRefVideoAnalysis.value
         val project = com.example.data.VideoStudioProject(
             id = java.util.UUID.randomUUID().toString(),
             title = cleanTopic.take(42),
@@ -1642,9 +1707,16 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
             platform = platform,
             durationSeconds = durationSeconds,
             styleMoodBn = styleMoodBn,
-            characterCount = characterCount.coerceIn(1, 6)
+            characterCount = characterCount.coerceIn(1, 6),
+            referenceVideoUrl = refDraft?.url.orEmpty(),
+            referenceVideoTitle = refDraft?.title.orEmpty(),
+            referenceThumbPath = refDraft?.localThumbPath.orEmpty(),
+            referenceBlueprintBn = refDraft?.summaryBlueprintBn.orEmpty(),
+            referenceRoleBriefs = refDraft?.roleBriefs.orEmpty()
         )
         _activeVideoProjectId.value = project.id
+        _lastRefVideoAnalysis.value = null
+        _refVideoErrorBn.value = ""
         viewModelScope.launch {
             graph.settingsRepository.upsertVideoStudioProject(project)
             runVideoCrewBatchInternal(project, phaseFilter = null)
@@ -1835,6 +1907,75 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
             } finally {
                 _isVideoThumbBusy.value = false
             }
+        }
+    }
+
+    fun exportProjectToMp4(projectId: String) {
+        if (_isVideoExportingMp4.value) return
+        viewModelScope.launch {
+            val project = graph.settingsRepository.getCurrentVideoStudioProjects()
+                .firstOrNull { it.id == projectId } ?: return@launch
+            val voices = graph.videoStudioEngine.extractCharacterVoices(project)
+            val scenes = com.example.ai.VideoStudioSceneRenderer.buildScenes(project, voices)
+            _isVideoExportingMp4.value = true
+            _videoExportProgress.value = 0f
+            _statusBanner.value = "ভিডিও রেন্ডার শুরু হয়েছে (${scenes.size} সিন)..."
+            try {
+                val res = com.example.ai.VideoStudioSceneRenderer.exportSlideshowMp4(
+                    context = appContext,
+                    project = project,
+                    scenes = scenes,
+                    onProgress = { p -> _videoExportProgress.value = p }
+                )
+                res.onSuccess { file ->
+                    graph.settingsRepository.upsertVideoStudioProject(
+                        project.copy(
+                            exportedVideoPath = file.absolutePath,
+                            updatedAtMillis = System.currentTimeMillis()
+                        )
+                    )
+                    _statusBanner.value = "MP4 ভিডিও তৈরি সম্পন্ন হয়েছে! বক্সে প্লে করে দেখুন 🎬"
+                }.onFailure { err ->
+                    _statusBanner.value = err.localizedMessage ?: "MP4 ভিডিও তৈরি করা যায়নি।"
+                }
+            } finally {
+                _isVideoExportingMp4.value = false
+            }
+        }
+    }
+
+    fun saveExportedVideoToGallery(projectId: String) {
+        viewModelScope.launch {
+            val project = graph.settingsRepository.getCurrentVideoStudioProjects()
+                .firstOrNull { it.id == projectId } ?: return@launch
+            val path = project.exportedVideoPath
+            if (path.isBlank() || !File(path).exists()) {
+                _statusBanner.value = "আগে MP4 ভিডিও তৈরি করুন।"
+                return@launch
+            }
+            val res = com.example.ai.VideoStudioSceneRenderer.saveMp4ToGallery(
+                context = appContext,
+                file = File(path),
+                title = project.title
+            )
+            res.onSuccess {
+                _statusBanner.value = "ভিডিওটি আপনার ফোনের গ্যালারিতে সেভ হয়েছে ✅"
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "গ্যালারিতে সেভ করা যায়নি।"
+            }
+        }
+    }
+
+    fun shareExportedVideo(projectId: String) {
+        viewModelScope.launch {
+            val project = graph.settingsRepository.getCurrentVideoStudioProjects()
+                .firstOrNull { it.id == projectId } ?: return@launch
+            val path = project.exportedVideoPath
+            if (path.isBlank() || !File(path).exists()) {
+                _statusBanner.value = "আগে MP4 ভিডিও তৈরি করুন।"
+                return@launch
+            }
+            com.example.ai.VideoStudioSceneRenderer.shareMp4(appContext, File(path), project.title)
         }
     }
 

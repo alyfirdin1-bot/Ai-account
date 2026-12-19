@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import com.example.ai.ELEVENLABS_MODEL_OPTIONS
 import com.example.ai.ElevenLabsQuota
 import com.example.ai.ElevenLabsVoice
+import com.example.ai.ReferenceVideoAnalysisResult
 import com.example.data.AssistantSettings
 import com.example.data.VideoCrewAgentStatus
 import com.example.data.VideoCrewPhase
@@ -135,7 +136,12 @@ fun LazyListScope.smartHubVideoStudioSection(
     busyRoles: Set<String>,
     isPipelineBusy: Boolean,
     isThumbBusy: Boolean,
+    isExportingMp4: Boolean,
+    exportProgress: Float,
     activeCharacterVoices: List<VideoStudioCharacterVoice>,
+    onExportVideoMp4: (String) -> Unit,
+    onSaveVideoMp4ToGallery: (String) -> Unit,
+    onShareVideoMp4: (String) -> Unit,
     onCreateAndRunProject: (String, VideoPlatform, Int, String, Int) -> Unit,
     onSelectProject: (String) -> Unit,
     onDeleteProject: (String) -> Unit,
@@ -145,7 +151,12 @@ fun LazyListScope.smartHubVideoStudioSection(
     onGenerateThumbnail: (String) -> Unit,
     onSpeakCharacterLine: (VideoStudioCharacterVoice) -> Unit,
     onPlayAllVoices: (String) -> Unit,
-    onStopVoicePlayback: () -> Unit
+    onStopVoicePlayback: () -> Unit,
+    isAnalyzingRefVideo: Boolean = false,
+    pendingRefAnalysis: ReferenceVideoAnalysisResult? = null,
+    refVideoErrorBn: String = "",
+    onAnalyzeReferenceLink: (String, String, String?) -> Unit = { _, _, _ -> },
+    onClearPendingRefAnalysis: () -> Unit = {}
 ) {
     val activeProject = projects.firstOrNull { it.id == activeProjectId } ?: projects.firstOrNull()
 
@@ -163,6 +174,13 @@ fun LazyListScope.smartHubVideoStudioSection(
         var mood by remember { mutableStateOf(styleMoodChoices.first()) }
         var charCount by remember { mutableIntStateOf(2) }
         var composerExpanded by remember(activeProject?.id) { mutableStateOf(activeProject == null) }
+
+        LaunchedEffect(pendingRefAnalysis?.url) {
+            val suggested = pendingRefAnalysis?.suggestedTopicBn.orEmpty()
+            if (suggested.isNotBlank() && topicInput.isBlank()) {
+                topicInput = suggested
+            }
+        }
 
         Surface(
             shape = RoundedCornerShape(22.dp),
@@ -220,6 +238,14 @@ fun LazyListScope.smartHubVideoStudioSection(
                             minLines = 2,
                             maxLines = 4,
                             modifier = Modifier.fillMaxWidth().testTag("vs_topic_input")
+                        )
+
+                        ReferenceVideoComposerBox(
+                            isAnalyzing = isAnalyzingRefVideo,
+                            pendingAnalysis = pendingRefAnalysis,
+                            errorTextBn = refVideoErrorBn,
+                            onAnalyzeLink = { url, notes -> onAnalyzeReferenceLink(url, notes, null) },
+                            onClearPending = onClearPendingRefAnalysis
                         )
 
                         Text("প্ল্যাটফর্ম নির্বাচন করুন", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
@@ -353,40 +379,14 @@ fun LazyListScope.smartHubVideoStudioSection(
         )
     }
 
-    // 2. Saved Projects Switcher
+    // 2. Created Videos Gallery Box (tap any video card to play inside the Theater Box)
     if (projects.isNotEmpty()) {
-        item(key = "vs_projects_bar") {
-            Column(
-                modifier = Modifier.widthIn(max = 680.dp).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                Text("সংরক্ষিত ভিডিও প্রজেক্ট (${projects.size}টি)", style = MaterialTheme.typography.labelLarge, color = TextSecondary)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    projects.forEach { proj ->
-                        FilterChip(
-                            selected = activeProject?.id == proj.id,
-                            onClick = { onSelectProject(proj.id) },
-                            label = {
-                                Text(
-                                    "${proj.title.take(20)} (${proj.completedCount}/18)",
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = PriyaEmerald,
-                                selectedLabelColor = MidnightVoid,
-                                containerColor = MidnightSurfaceVariant,
-                                labelColor = TextPrimary
-                            )
-                        )
-                    }
-                }
-            }
+        item(key = "vs_video_gallery_box") {
+            VideoGalleryShelfBox(
+                projects = projects,
+                activeProjectId = activeProject?.id,
+                onSelectAndPlay = onSelectProject
+            )
         }
     }
 
@@ -408,6 +408,21 @@ fun LazyListScope.smartHubVideoStudioSection(
             }
         }
         return
+    }
+
+    // 2.5 Playable Video Theater Box (Live Animated Preview + Rendered MP4 Player)
+    item(key = "vs_theater_player_${activeProject.id}") {
+        VideoTheaterPlayerBox(
+            project = activeProject,
+            characterVoices = activeCharacterVoices,
+            isExportingMp4 = isExportingMp4,
+            exportProgress = exportProgress,
+            onSpeakLine = onSpeakCharacterLine,
+            onStopVoice = onStopVoicePlayback,
+            onExportMp4 = onExportVideoMp4,
+            onSaveMp4ToGallery = onSaveVideoMp4ToGallery,
+            onShareMp4 = onShareVideoMp4
+        )
     }
 
     // 3. Active Project Progress + Export + Delete
@@ -481,6 +496,18 @@ fun LazyListScope.smartHubVideoStudioSection(
                 }
             }
         }
+    }
+
+    // 3.5 Reference Video Blueprint & 18-AI Mission Brief Card
+    item(key = "vs_ref_blueprint_${activeProject.id}") {
+        ReferenceVideoBlueprintCard(
+            project = activeProject,
+            isAnalyzing = isAnalyzingRefVideo,
+            errorTextBn = refVideoErrorBn,
+            onAttachOrReanalyze = { url, notes ->
+                onAnalyzeReferenceLink(url, notes, activeProject.id)
+            }
+        )
     }
 
     // 4. Real AI Generated Thumbnail Preview
@@ -687,6 +714,7 @@ fun LazyListScope.smartHubVideoStudioSection(
                 projectId = activeProject.id,
                 role = role,
                 deliverable = activeProject.deliverableFor(role),
+                referenceBrief = activeProject.referenceBriefFor(role),
                 isBusy = role.id in busyRoles,
                 onRunSingle = { onRunSingleAgent(activeProject.id, role) },
                 onFixMistake = { note -> onApplyCorrection(activeProject.id, role, note) }
@@ -700,6 +728,7 @@ private fun VideoCrewAgentCard(
     projectId: String,
     role: VideoCrewRole,
     deliverable: com.example.data.VideoCrewDeliverable,
+    referenceBrief: String = "",
     isBusy: Boolean,
     onRunSingle: () -> Unit,
     onFixMistake: (String) -> Unit
@@ -782,6 +811,19 @@ private fun VideoCrewAgentCard(
                         Text(statusLabel, style = MaterialTheme.typography.labelSmall, color = statusColor)
                     }
                 }
+            }
+
+            if (referenceBrief.isNotBlank()) {
+                Text(
+                    text = "রেফারেন্স নির্দেশনা: $referenceBrief",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = PriyaSky,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(PriyaSky.copy(alpha = 0.12f))
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                )
             }
 
             if (deliverable.errorText.isNotBlank()) {

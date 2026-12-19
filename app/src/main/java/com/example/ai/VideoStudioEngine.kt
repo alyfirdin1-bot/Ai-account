@@ -96,6 +96,19 @@ class VideoStudioEngine(
                 appendLine("ভিডিওর মুড/স্টাইল: ${project.styleMoodBn}")
                 appendLine("চরিত্র সংখ্যা: ${project.characterCount} জন")
 
+                if (project.referenceBlueprintBn.isNotBlank()) {
+                    appendLine("\n=== রেফারেন্স ভিডিও ব্লুপ্রিন্ট (এই স্টাইলটি অনুসরণ করো) ===")
+                    if (project.referenceVideoUrl.isNotBlank()) {
+                        appendLine("রেফারেন্স লিংক: ${project.referenceVideoUrl}")
+                    }
+                    appendLine(project.referenceBlueprintBn.take(1100))
+                    val myBrief = project.referenceBriefFor(role)
+                    if (myBrief.isNotBlank()) {
+                        appendLine("\n>>> তোমার (${role.nameBn}) জন্য বিশেষ দায়িত্ব:")
+                        appendLine(myBrief)
+                    }
+                }
+
                 if (role != VideoCrewRole.TREND_RESEARCHER && trendSnippet.isNotBlank()) {
                     appendLine("\n[রিসার্চারের তথ্য]\n$trendSnippet")
                 }
@@ -221,6 +234,11 @@ class VideoStudioEngine(
                 append(project.topic)
                 append(", mood: ")
                 append(project.styleMoodBn)
+                val refThumbBrief = project.referenceBriefFor(VideoCrewRole.THUMBNAIL_DESIGNER)
+                if (refThumbBrief.isNotBlank()) {
+                    append(", visual style guidance: ")
+                    append(refThumbBrief.take(200))
+                }
             }
 
             val aspect = if (project.platform == com.example.data.VideoPlatform.SHORTS_REELS ||

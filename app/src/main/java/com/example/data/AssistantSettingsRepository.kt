@@ -1590,6 +1590,22 @@ class AssistantSettingsRepository(private val context: Context) {
                     characterCount = obj.optInt("characterCount", 2).coerceIn(1, 6),
                     deliverables = deliverablesMap,
                     thumbnailPath = obj.optString("thumbnailPath", ""),
+                    exportedVideoPath = obj.optString("exportedVideoPath", ""),
+                    referenceVideoUrl = obj.optString("referenceVideoUrl", ""),
+                    referenceVideoTitle = obj.optString("referenceVideoTitle", ""),
+                    referenceThumbPath = obj.optString("referenceThumbPath", ""),
+                    referenceBlueprintBn = obj.optString("referenceBlueprintBn", ""),
+                    referenceRoleBriefs = buildMap {
+                        val refObj = obj.optJSONObject("referenceRoleBriefs")
+                        if (refObj != null) {
+                            val rKeys = refObj.keys()
+                            while (rKeys.hasNext()) {
+                                val k = rKeys.next()
+                                val v = refObj.optString(k, "")
+                                if (v.isNotBlank()) put(k, v)
+                            }
+                        }
+                    },
                     createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
                     updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
                 )
@@ -1621,6 +1637,14 @@ class AssistantSettingsRepository(private val context: Context) {
                 put("characterCount", p.characterCount)
                 put("deliverables", dObj)
                 put("thumbnailPath", p.thumbnailPath)
+                put("exportedVideoPath", p.exportedVideoPath)
+                put("referenceVideoUrl", p.referenceVideoUrl)
+                put("referenceVideoTitle", p.referenceVideoTitle)
+                put("referenceThumbPath", p.referenceThumbPath)
+                put("referenceBlueprintBn", p.referenceBlueprintBn.take(2500))
+                put("referenceRoleBriefs", JSONObject().apply {
+                    p.referenceRoleBriefs.forEach { (k, v) -> put(k, v.take(300)) }
+                })
                 put("createdAtMillis", p.createdAtMillis)
                 put("updatedAtMillis", p.updatedAtMillis)
             })

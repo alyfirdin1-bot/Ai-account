@@ -250,6 +250,12 @@ data class VideoStudioProject(
     val characterCount: Int = 2,
     val deliverables: Map<String, VideoCrewDeliverable> = emptyMap(),
     val thumbnailPath: String = "",
+    val exportedVideoPath: String = "",
+    val referenceVideoUrl: String = "",
+    val referenceVideoTitle: String = "",
+    val referenceThumbPath: String = "",
+    val referenceBlueprintBn: String = "",
+    val referenceRoleBriefs: Map<String, String> = emptyMap(),
     val createdAtMillis: Long = System.currentTimeMillis(),
     val updatedAtMillis: Long = System.currentTimeMillis()
 ) {
@@ -260,6 +266,9 @@ data class VideoStudioProject(
 
     fun deliverableFor(role: VideoCrewRole): VideoCrewDeliverable =
         deliverables[role.id] ?: VideoCrewDeliverable(roleId = role.id)
+
+    fun referenceBriefFor(role: VideoCrewRole): String =
+        referenceRoleBriefs[role.id].orEmpty()
 
     fun exportAllTextBn(): String {
         val sb = StringBuilder()
