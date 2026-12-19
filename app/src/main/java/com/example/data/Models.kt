@@ -437,7 +437,11 @@ data class AssistantSettings(
     val nightBriefingEnabled: Boolean = true,
     val nightBriefingHour: Int = 21,
     val lastMorningBriefingDate: String = "",
-    val lastNightBriefingDate: String = ""
+    val lastNightBriefingDate: String = "",
+    val elevenLabsApiKey: String = "",
+    val elevenLabsVoiceId: String = "",
+    val elevenLabsEnabled: Boolean = true,
+    val elevenLabsModelId: String = "eleven_multilingual_v2"
 )
 
 data class DiaryEntryItem(

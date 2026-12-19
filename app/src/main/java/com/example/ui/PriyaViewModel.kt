@@ -188,6 +188,30 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     private val _isVideoThumbBusy = MutableStateFlow(false)
     val isVideoThumbBusy: StateFlow<Boolean> = _isVideoThumbBusy.asStateFlow()
 
+    private val _elevenLabsVoices = MutableStateFlow<List<com.example.ai.ElevenLabsVoice>>(emptyList())
+    val elevenLabsVoices: StateFlow<List<com.example.ai.ElevenLabsVoice>> = _elevenLabsVoices.asStateFlow()
+
+    private val _isElevenLabsBusy = MutableStateFlow(false)
+    val isElevenLabsBusy: StateFlow<Boolean> = _isElevenLabsBusy.asStateFlow()
+
+    private val _elevenLabsStatusBn = MutableStateFlow("")
+    val elevenLabsStatusBn: StateFlow<String> = _elevenLabsStatusBn.asStateFlow()
+
+    private val _elevenLabsErrorBn = MutableStateFlow("")
+    val elevenLabsErrorBn: StateFlow<String> = _elevenLabsErrorBn.asStateFlow()
+
+    private val _elevenLabsQuota = MutableStateFlow<com.example.ai.ElevenLabsQuota?>(null)
+    val elevenLabsQuota: StateFlow<com.example.ai.ElevenLabsQuota?> = _elevenLabsQuota.asStateFlow()
+
+    private val _isElevenLabsSfxBusy = MutableStateFlow(false)
+    val isElevenLabsSfxBusy: StateFlow<Boolean> = _isElevenLabsSfxBusy.asStateFlow()
+
+    private val _elevenLabsQuota = MutableStateFlow<com.example.ai.ElevenLabsQuota?>(null)
+    val elevenLabsQuota: StateFlow<com.example.ai.ElevenLabsQuota?> = _elevenLabsQuota.asStateFlow()
+
+    private val _isElevenLabsSfxBusy = MutableStateFlow(false)
+    val isElevenLabsSfxBusy: StateFlow<Boolean> = _isElevenLabsSfxBusy.asStateFlow()
+
     private val _isCheckingAiKey = MutableStateFlow(false)
     val isCheckingAiKey: StateFlow<Boolean> = _isCheckingAiKey.asStateFlow()
 
@@ -1540,7 +1564,34 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun speakDailyBriefing(item: DailyBriefingItem) {
-        graph.speechAnnouncer.speak("${item.headlineBn}। ${item.summaryBodyBn}".take(360), flushCurrent = true)
+        val text = "${item.headlineBn}। ${item.summaryBodyBn}".take(380)
+        val currentSettings = settings.value
+        val elKey = currentSettings.elevenLabsApiKey.trim()
+        if (currentSettings.elevenLabsEnabled && elKey.isNotEmpty()) {
+            viewModelScope.launch {
+                val voices = ensureElevenLabsVoicesLoaded()
+                val chosenVoiceId = currentSettings.elevenLabsVoiceId.takeIf { it.isNotBlank() }
+                    ?: voices.firstOrNull()?.voiceId
+                    ?: ""
+                if (chosenVoiceId.isBlank()) {
+                    graph.speechAnnouncer.speak(text, flushCurrent = true)
+                    return@launch
+                }
+                graph.speechAnnouncer.stop()
+                val res = graph.elevenLabsVoiceService.synthesizeAndPlay(
+                    apiKey = elKey,
+                    voiceId = chosenVoiceId,
+                    text = text,
+                    modelId = currentSettings.elevenLabsModelId
+                )
+                res.onFailure {
+                    graph.speechAnnouncer.speak(text, flushCurrent = true)
+                }
+            }
+        } else {
+            graph.elevenLabsVoiceService.stop()
+            graph.speechAnnouncer.speak(text, flushCurrent = true)
+        }
     }
 
     fun deleteDailyBriefing(id: String) {
@@ -1793,13 +1844,230 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun connectElevenLabsKey(rawKey: String) {
+        val clean = rawKey.trim()
+        if (clean.isEmpty()) {
+            _elevenLabsErrorBn.value = "ElevenLabs API কী পেস্ট করুন।"
+            return
+        }
+        if (_isElevenLabsBusy.value) return
+        _isElevenLabsBusy.value = true
+        _elevenLabsErrorBn.value = ""
+        _elevenLabsStatusBn.value = "ElevenLabs-এর সাথে সংযোগ ও ভয়েস যাচাই হচ্ছে..."
+        viewModelScope.launch {
+            try {
+                val res = graph.elevenLabsVoiceService.fetchVoices(clean)
+                res.onSuccess { voices ->
+                    _elevenLabsVoices.value = voices
+                    val currentVoiceId = settings.value.elevenLabsVoiceId
+                    val chosenVoice = voices.firstOrNull { it.voiceId == currentVoiceId } ?: voices.first()
+                    graph.settingsRepository.saveElevenLabsConfig(
+                        apiKey = clean,
+                        voiceId = chosenVoice.voiceId,
+                        enabled = true,
+                        modelId = settings.value.elevenLabsModelId
+                    )
+                    graph.elevenLabsVoiceService.fetchSubscriptionQuota(clean).onSuccess {
+                        _elevenLabsQuota.value = it
+                    }
+                    _elevenLabsStatusBn.value = "সংযুক্ত হয়েছে ✅ (${voices.size}টি ভয়েস পাওয়া গেছে)"
+                    _elevenLabsErrorBn.value = ""
+                    _statusBanner.value = "ElevenLabs সংযুক্ত: ${chosenVoice.name} (${voices.size} ভয়েস)"
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "ElevenLabs সংযোগ ব্যর্থ হয়েছে।"
+                    _elevenLabsErrorBn.value = msg
+                    _elevenLabsStatusBn.value = ""
+                    _statusBanner.value = msg
+                }
+            } finally {
+                _isElevenLabsBusy.value = false
+            }
+        }
+    }
+
+    fun refreshElevenLabsVoices() {
+        val key = settings.value.elevenLabsApiKey.trim()
+        if (key.isEmpty() || _isElevenLabsBusy.value) return
+        _isElevenLabsBusy.value = true
+        _elevenLabsErrorBn.value = ""
+        viewModelScope.launch {
+            try {
+                val res = graph.elevenLabsVoiceService.fetchVoices(key)
+                res.onSuccess { voices ->
+                    _elevenLabsVoices.value = voices
+                    if (settings.value.elevenLabsVoiceId.isBlank() && voices.isNotEmpty()) {
+                        graph.settingsRepository.setElevenLabsVoiceId(voices.first().voiceId)
+                    }
+                    graph.elevenLabsVoiceService.fetchSubscriptionQuota(key).onSuccess {
+                        _elevenLabsQuota.value = it
+                    }
+                    _elevenLabsStatusBn.value = "ভয়েস তালিকা আপডেট হয়েছে (${voices.size}টি)"
+                }.onFailure { err ->
+                    _elevenLabsErrorBn.value = err.localizedMessage ?: "ভয়েস লোড করা যায়নি।"
+                }
+            } finally {
+                _isElevenLabsBusy.value = false
+            }
+        }
+    }
+
+    fun selectElevenLabsVoice(voiceId: String) {
+        viewModelScope.launch {
+            graph.settingsRepository.setElevenLabsVoiceId(voiceId)
+            val vName = _elevenLabsVoices.value.firstOrNull { it.voiceId == voiceId }?.name ?: "ভয়েস"
+            _elevenLabsStatusBn.value = "নির্বাচিত ভয়েস: $vName"
+        }
+    }
+
+    fun selectElevenLabsModel(modelId: String) {
+        viewModelScope.launch {
+            graph.settingsRepository.setElevenLabsModelId(modelId)
+            val label = com.example.ai.ELEVENLABS_MODEL_OPTIONS.firstOrNull { it.id == modelId }?.labelBn ?: modelId
+            _elevenLabsStatusBn.value = "সক্রিয় মডেল: $label"
+        }
+    }
+
+    fun setElevenLabsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            graph.settingsRepository.setElevenLabsEnabled(enabled)
+            _statusBanner.value = if (enabled) "ElevenLabs ভয়েসওভার চালু হয়েছে ✅" else "built-in অ্যান্ড্রয়েড ভয়েস চালু রয়েছে"
+        }
+    }
+
+    fun disconnectElevenLabs() {
+        graph.elevenLabsVoiceService.stop()
+        _elevenLabsVoices.value = emptyList()
+        _elevenLabsQuota.value = null
+        _elevenLabsStatusBn.value = ""
+        _elevenLabsErrorBn.value = ""
+        viewModelScope.launch {
+            graph.settingsRepository.clearElevenLabsConfig()
+            _statusBanner.value = "ElevenLabs API কী মুছে ফেলা হয়েছে।"
+        }
+    }
+
+    fun generateElevenLabsSfx(prompt: String, durationSeconds: Float) {
+        val key = settings.value.elevenLabsApiKey.trim()
+        if (key.isEmpty()) {
+            _elevenLabsErrorBn.value = "আগে ElevenLabs API কী সংযুক্ত করুন।"
+            return
+        }
+        val clean = prompt.trim()
+        if (clean.isEmpty() || _isElevenLabsSfxBusy.value) return
+        _isElevenLabsSfxBusy.value = true
+        _elevenLabsErrorBn.value = ""
+        _statusBanner.value = "ElevenLabs সাউন্ড ইফেক্ট তৈরি হচ্ছে..."
+        viewModelScope.launch {
+            try {
+                graph.speechAnnouncer.stop()
+                val res = graph.elevenLabsVoiceService.generateSoundEffectAndPlay(
+                    rawApiKey = key,
+                    prompt = clean,
+                    durationSeconds = durationSeconds
+                )
+                res.onSuccess {
+                    _elevenLabsStatusBn.value = "সাউন্ড ইফেক্ট প্লে হয়েছে ✨"
+                    graph.elevenLabsVoiceService.fetchSubscriptionQuota(key).onSuccess {
+                        _elevenLabsQuota.value = it
+                    }
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "সাউন্ড ইফেক্ট তৈরি হয়নি।"
+                    _elevenLabsErrorBn.value = msg
+                    _statusBanner.value = msg
+                }
+            } finally {
+                _isElevenLabsSfxBusy.value = false
+            }
+        }
+    }
+
+    fun previewElevenLabsVoice(voiceId: String) {
+        val key = settings.value.elevenLabsApiKey.trim()
+        if (key.isEmpty()) {
+            _elevenLabsErrorBn.value = "আগে ElevenLabs API কী সংযুক্ত করুন।"
+            return
+        }
+        viewModelScope.launch {
+            _isElevenLabsBusy.value = true
+            _elevenLabsErrorBn.value = ""
+            try {
+                graph.speechAnnouncer.stop()
+                val res = graph.elevenLabsVoiceService.synthesizeAndPlay(
+                    apiKey = key,
+                    voiceId = voiceId,
+                    text = "হ্যালো! আমি আপনার AI ভিডিও স্টুডিওর নতুন ভয়েসওভার আর্টিস্ট।",
+                    modelId = settings.value.elevenLabsModelId
+                )
+                res.onFailure { err ->
+                    _elevenLabsErrorBn.value = err.localizedMessage ?: "প্রিভিউ শোনানো যায়নি।"
+                }
+            } finally {
+                _isElevenLabsBusy.value = false
+            }
+        }
+    }
+
+    private suspend fun ensureElevenLabsVoicesLoaded(): List<com.example.ai.ElevenLabsVoice> {
+        val cached = _elevenLabsVoices.value
+        if (cached.isNotEmpty()) return cached
+        val key = settings.value.elevenLabsApiKey.trim()
+        if (key.isEmpty()) return emptyList()
+        return graph.elevenLabsVoiceService.fetchVoices(key)
+            .onSuccess { list ->
+                _elevenLabsVoices.value = list
+                if (settings.value.elevenLabsVoiceId.isBlank() && list.isNotEmpty()) {
+                    graph.settingsRepository.setElevenLabsVoiceId(list.first().voiceId)
+                }
+            }
+            .getOrDefault(emptyList())
+    }
+
     fun speakCharacterVoiceLine(line: com.example.data.VideoStudioCharacterVoice) {
-        graph.speechAnnouncer.speakWithVoiceStyle(
-            text = line.dialogueText,
-            pitch = line.pitch,
-            rate = line.speechRate,
-            flushCurrent = true
-        )
+        val currentSettings = settings.value
+        val elKey = currentSettings.elevenLabsApiKey.trim()
+        if (currentSettings.elevenLabsEnabled && elKey.isNotEmpty()) {
+            viewModelScope.launch {
+                val voices = ensureElevenLabsVoicesLoaded()
+                val chosenVoiceId = currentSettings.elevenLabsVoiceId.takeIf { it.isNotBlank() }
+                    ?: voices.firstOrNull()?.voiceId
+                    ?: ""
+                if (chosenVoiceId.isBlank()) {
+                    graph.speechAnnouncer.speakWithVoiceStyle(
+                        text = line.dialogueText,
+                        pitch = line.pitch,
+                        rate = line.speechRate,
+                        flushCurrent = true
+                    )
+                    return@launch
+                }
+                graph.speechAnnouncer.stop()
+                _statusBanner.value = "ElevenLabs ভয়েসওভার চলছে: ${line.characterName}..."
+                val res = graph.elevenLabsVoiceService.synthesizeAndPlay(
+                    apiKey = elKey,
+                    voiceId = chosenVoiceId,
+                    text = line.dialogueText,
+                    modelId = currentSettings.elevenLabsModelId
+                )
+                res.onFailure { err ->
+                    _elevenLabsErrorBn.value = err.localizedMessage ?: "ElevenLabs ত্রুটি"
+                    _statusBanner.value = "${err.localizedMessage ?: "ElevenLabs ব্যর্থ"} — built-in ভয়েসে শোনানো হচ্ছে।"
+                    graph.speechAnnouncer.speakWithVoiceStyle(
+                        text = line.dialogueText,
+                        pitch = line.pitch,
+                        rate = line.speechRate,
+                        flushCurrent = true
+                    )
+                }
+            }
+        } else {
+            graph.elevenLabsVoiceService.stop()
+            graph.speechAnnouncer.speakWithVoiceStyle(
+                text = line.dialogueText,
+                pitch = line.pitch,
+                rate = line.speechRate,
+                flushCurrent = true
+            )
+        }
     }
 
     fun playAllCharacterVoiceovers(projectId: String) {
@@ -1811,6 +2079,52 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
                 _statusBanner.value = "ভয়েসওভার সংলাপ পেতে আগে কবীর (মাল্টি-ভয়েস অ্যাক্টর) রান করুন।"
                 return@launch
             }
+            val currentSettings = settings.value
+            val elKey = currentSettings.elevenLabsApiKey.trim()
+            if (currentSettings.elevenLabsEnabled && elKey.isNotEmpty()) {
+                val voices = ensureElevenLabsVoicesLoaded()
+                if (voices.isNotEmpty()) {
+                    graph.speechAnnouncer.stop()
+                    val characterVoiceMap = mutableMapOf<String, String>()
+                    var nextIdx = 0
+                    val primaryId = currentSettings.elevenLabsVoiceId.takeIf { id -> voices.any { it.voiceId == id } }
+                    val orderedVoices = if (primaryId != null) {
+                        listOf(voices.first { it.voiceId == primaryId }) + voices.filterNot { it.voiceId == primaryId }
+                    } else {
+                        voices
+                    }
+                    graph.elevenLabsVoiceService.playAllSequential(
+                        scope = viewModelScope,
+                        apiKey = elKey,
+                        lines = lines,
+                        voiceIdPicker = { _, line ->
+                            characterVoiceMap.getOrPut(line.characterName) {
+                                val chosen = orderedVoices[nextIdx % orderedVoices.size]
+                                nextIdx++
+                                chosen.voiceId
+                            }
+                        },
+                        modelId = currentSettings.elevenLabsModelId,
+                        onLineStart = { idx, line ->
+                            _statusBanner.value = "ElevenLabs (${idx + 1}/${lines.size}): ${line.characterName}"
+                        },
+                        onFallbackLine = { line, msg ->
+                            _elevenLabsErrorBn.value = msg
+                            graph.speechAnnouncer.speakWithVoiceStyle(
+                                text = line.dialogueText,
+                                pitch = line.pitch,
+                                rate = line.speechRate,
+                                flushCurrent = false
+                            )
+                        },
+                        onCompleted = {
+                            _statusBanner.value = "সব চরিত্রের ভয়েসওভার শেষ হয়েছে ✅"
+                        }
+                    )
+                    return@launch
+                }
+            }
+            graph.elevenLabsVoiceService.stop()
             lines.forEachIndexed { idx, line ->
                 graph.speechAnnouncer.speakWithVoiceStyle(
                     text = line.dialogueText,
@@ -1824,6 +2138,7 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopVoiceoverPlayback() {
+        graph.elevenLabsVoiceService.stop()
         graph.speechAnnouncer.stop()
     }
 

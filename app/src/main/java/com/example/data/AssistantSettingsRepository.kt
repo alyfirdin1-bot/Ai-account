@@ -94,6 +94,10 @@ class AssistantSettingsRepository(private val context: Context) {
         val SCAM_ALERTS_JSON = stringPreferencesKey("scam_alerts_json")
         val DAILY_BRIEFINGS_JSON = stringPreferencesKey("daily_briefings_json")
         val VIDEO_STUDIO_PROJECTS_JSON = stringPreferencesKey("video_studio_projects_json")
+        val ELEVENLABS_API_KEY = stringPreferencesKey("elevenlabs_api_key")
+        val ELEVENLABS_VOICE_ID = stringPreferencesKey("elevenlabs_voice_id")
+        val ELEVENLABS_ENABLED = booleanPreferencesKey("elevenlabs_enabled")
+        val ELEVENLABS_MODEL_ID = stringPreferencesKey("elevenlabs_model_id")
     }
 
     val settingsFlow: Flow<AssistantSettings> = context.assistantDataStore.data.map { prefs ->
@@ -147,7 +151,11 @@ class AssistantSettingsRepository(private val context: Context) {
             nightBriefingEnabled = prefs[Keys.NIGHT_BRIEFING_ENABLED] ?: true,
             nightBriefingHour = (prefs[Keys.NIGHT_BRIEFING_HOUR] ?: 21).coerceIn(17, 23),
             lastMorningBriefingDate = prefs[Keys.LAST_MORNING_BRIEFING_DATE] ?: "",
-            lastNightBriefingDate = prefs[Keys.LAST_NIGHT_BRIEFING_DATE] ?: ""
+            lastNightBriefingDate = prefs[Keys.LAST_NIGHT_BRIEFING_DATE] ?: "",
+            elevenLabsApiKey = prefs[Keys.ELEVENLABS_API_KEY] ?: "",
+            elevenLabsVoiceId = prefs[Keys.ELEVENLABS_VOICE_ID] ?: "",
+            elevenLabsEnabled = prefs[Keys.ELEVENLABS_ENABLED] ?: true,
+            elevenLabsModelId = prefs[Keys.ELEVENLABS_MODEL_ID] ?: "eleven_multilingual_v2"
         )
     }
 
@@ -1510,6 +1518,47 @@ class AssistantSettingsRepository(private val context: Context) {
             val current = parseVideoStudioProjects(prefs[Keys.VIDEO_STUDIO_PROJECTS_JSON])
                 .filterNot { it.id == projectId }
             prefs[Keys.VIDEO_STUDIO_PROJECTS_JSON] = serializeVideoStudioProjects(current)
+        }
+    }
+
+    suspend fun saveElevenLabsConfig(apiKey: String, voiceId: String, enabled: Boolean = true, modelId: String = "eleven_multilingual_v2") {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.ELEVENLABS_API_KEY] = apiKey.trim()
+            if (voiceId.isNotBlank()) prefs[Keys.ELEVENLABS_VOICE_ID] = voiceId.trim()
+            prefs[Keys.ELEVENLABS_ENABLED] = enabled
+            prefs[Keys.ELEVENLABS_MODEL_ID] = modelId.ifBlank { "eleven_multilingual_v2" }
+        }
+    }
+
+    suspend fun setElevenLabsVoiceId(voiceId: String) {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.ELEVENLABS_VOICE_ID] = voiceId.trim()
+        }
+    }
+
+    suspend fun setElevenLabsEnabled(enabled: Boolean) {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.ELEVENLABS_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setElevenLabsModelId(modelId: String) {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.ELEVENLABS_MODEL_ID] = modelId.ifBlank { "eleven_multilingual_v2" }
+        }
+    }
+
+    suspend fun setElevenLabsModelId(modelId: String) {
+        context.assistantDataStore.edit { prefs ->
+            prefs[Keys.ELEVENLABS_MODEL_ID] = modelId.ifBlank { "eleven_multilingual_v2" }
+        }
+    }
+
+    suspend fun clearElevenLabsConfig() {
+        context.assistantDataStore.edit { prefs ->
+            prefs.remove(Keys.ELEVENLABS_API_KEY)
+            prefs.remove(Keys.ELEVENLABS_VOICE_ID)
+            prefs[Keys.ELEVENLABS_ENABLED] = false
         }
     }
 

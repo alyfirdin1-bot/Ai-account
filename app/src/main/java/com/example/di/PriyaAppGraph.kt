@@ -65,6 +65,7 @@ class PriyaAppGraph private constructor(context: Context) {
         universalAiKeyManager = universalAiKeyManager,
         imageGenerator = imageGenerator
     )
+    val elevenLabsVoiceService = com.example.ai.ElevenLabsVoiceService(appContext)
 
     val toolRegistry = AssistantToolRegistry(
         context = appContext,

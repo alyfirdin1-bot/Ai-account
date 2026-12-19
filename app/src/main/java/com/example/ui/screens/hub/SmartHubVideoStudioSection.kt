@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.MovieCreation
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -55,9 +57,12 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -72,8 +77,16 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ai.ELEVENLABS_MODEL_OPTIONS
+import com.example.ai.ElevenLabsQuota
+import com.example.ai.ELEVENLABS_MODEL_OPTIONS
+import com.example.ai.ElevenLabsQuota
+import com.example.ai.ElevenLabsVoice
+import com.example.data.AssistantSettings
 import com.example.data.VideoCrewAgentStatus
 import com.example.data.VideoCrewPhase
 import com.example.data.VideoCrewRole
@@ -104,6 +117,21 @@ private val quickFixChips = listOf(
 )
 
 fun LazyListScope.smartHubVideoStudioSection(
+    settings: AssistantSettings,
+    elevenLabsVoices: List<ElevenLabsVoice>,
+    elevenLabsQuota: ElevenLabsQuota?,
+    isElevenLabsBusy: Boolean,
+    isElevenLabsSfxBusy: Boolean,
+    elevenLabsStatusBn: String,
+    elevenLabsErrorBn: String,
+    onConnectElevenLabs: (String) -> Unit,
+    onRefreshElevenLabsVoices: () -> Unit,
+    onSelectElevenLabsVoice: (String) -> Unit,
+    onSelectElevenLabsModel: (String) -> Unit,
+    onToggleElevenLabsEnabled: (Boolean) -> Unit,
+    onDisconnectElevenLabs: () -> Unit,
+    onPreviewElevenLabsVoice: (String) -> Unit,
+    onGenerateElevenLabsSfx: (String, Float) -> Unit,
     projects: List<VideoStudioProject>,
     activeProjectId: String?,
     busyRoles: Set<String>,
@@ -304,6 +332,27 @@ fun LazyListScope.smartHubVideoStudioSection(
                 }
             }
         }
+    }
+
+    // 1.5 ElevenLabs Real Voiceover Connector Card (user-supplied API key stored locally in DataStore)
+    item(key = "vs_elevenlabs_connector") {
+        ElevenLabsConnectorCard(
+            settings = settings,
+            voices = elevenLabsVoices,
+            quota = elevenLabsQuota,
+            isBusy = isElevenLabsBusy,
+            isSfxBusy = isElevenLabsSfxBusy,
+            statusTextBn = elevenLabsStatusBn,
+            errorTextBn = elevenLabsErrorBn,
+            onConnect = onConnectElevenLabs,
+            onRefreshVoices = onRefreshElevenLabsVoices,
+            onSelectVoice = onSelectElevenLabsVoice,
+            onSelectModel = onSelectElevenLabsModel,
+            onToggleEnabled = onToggleElevenLabsEnabled,
+            onDisconnect = onDisconnectElevenLabs,
+            onPreviewVoice = onPreviewElevenLabsVoice,
+            onGenerateSfx = onGenerateElevenLabsSfx
+        )
     }
 
     // 2. Saved Projects Switcher
@@ -830,6 +879,557 @@ private fun VideoCrewAgentCard(
                     ) {
                         Text("ঠিক করো")
                     }
+                }
+            }
+        }
+    }
+}
+
+private val sfxPresetPrompts = listOf(
+    "Cinematic whoosh transition" to "ওয়াউশ ট্রানজিশন",
+    "Heavy rain and distant thunder" to "বৃষ্টি ও বজ্রপাত",
+    "Dramatic deep drum hit" to "ড্রাম হিট",
+    "Soft keyboard typing" to "টাইপিং সাউন্ড"
+)
+
+@Composable
+private fun ElevenLabsConnectorCard(
+    settings: AssistantSettings,
+    voices: List<ElevenLabsVoice>,
+    quota: ElevenLabsQuota?,
+    isBusy: Boolean,
+    isSfxBusy: Boolean,
+    statusTextBn: String,
+    errorTextBn: String,
+    onConnect: (String) -> Unit,
+    onRefreshVoices: () -> Unit,
+    onSelectVoice: (String) -> Unit,
+    onSelectModel: (String) -> Unit,
+    onToggleEnabled: (Boolean) -> Unit,
+    onDisconnect: () -> Unit,
+    onPreviewVoice: (String) -> Unit,
+    onGenerateSfx: (String, Float) -> Unit
+) {
+    val isConnected = settings.elevenLabsApiKey.isNotBlank()
+    val activeVoice = voices.firstOrNull { it.voiceId == settings.elevenLabsVoiceId } ?: voices.firstOrNull()
+    val activeModelLabel = ELEVENLABS_MODEL_OPTIONS.firstOrNull { it.id == settings.elevenLabsModelId }?.labelBn ?: "Multilingual v2"
+    var expanded by remember { mutableStateOf(!isConnected) }
+    var keyDraft by remember { mutableStateOf("") }
+    var showKey by remember { mutableStateOf(false) }
+    var sfxPrompt by remember { mutableStateOf("") }
+    var sfxDurationSec by remember { mutableIntStateOf(3) }
+
+    LaunchedEffect(isConnected) {
+        if (isConnected && voices.isEmpty() && !isBusy) {
+            onRefreshVoices()
+        }
+    }
+
+    val badgeColor = if (isConnected && settings.elevenLabsEnabled) PriyaEmerald else PriyaAmber
+    val badgeLabel = when {
+        isConnected && settings.elevenLabsEnabled -> "সংযুক্ত"
+        isConnected -> "পজ করা"
+        else -> "সংযুক্ত নয়"
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MidnightCard,
+        modifier = Modifier
+            .widthIn(max = 680.dp)
+            .fillMaxWidth()
+            .border(1.dp, PriyaSky.copy(alpha = 0.45f), RoundedCornerShape(20.dp))
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { expanded = !expanded },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(PriyaSky.copy(alpha = 0.16f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Filled.GraphicEq, contentDescription = null, tint = PriyaSky)
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "ElevenLabs AI ভয়েস কানেক্টর",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = TextPrimary
+                    )
+                    Text(
+                        text = if (isConnected) {
+                            "ভয়েস: ${activeVoice?.name ?: "প্রস্তুত"} • মডেল: $activeModelLabel"
+                        } else {
+                            "মাল্টি-ক্যারেক্টার রিয়ালিস্টিক ভয়েসওভারের জন্য আপনার API কী দিন"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = badgeColor.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = badgeLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = badgeColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(4.dp))
+                Icon(
+                    imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                    contentDescription = "খুলুন বা বন্ধ করুন",
+                    tint = PriyaSky
+                )
+            }
+
+            AnimatedVisibility(visible = expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "নিরাপত্তা নির্দেশনা: কখনো স্ক্রিনশট বা চ্যাটে API কী শেয়ার করবেন না। ElevenLabs ড্যাশবোর্ডে গিয়ে পুরনো কী ডিলিট করে নতুন কী এখানে পেস্ট করুন — এটি শুধু আপনার ফোনেই সেভ থাকবে।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = PriyaAmber
+                    )
+
+                    OutlinedTextField(
+                        value = keyDraft,
+                        onValueChange = { keyDraft = it },
+                        label = {
+                            Text(if (isConnected) "নতুন API কী দিন (বদলাতে চাইলে)" else "ElevenLabs API Key (sk_...)")
+                        },
+                        placeholder = { Text("sk_...") },
+                        singleLine = true,
+                        visualTransformation = if (showKey) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showKey = !showKey },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(
+                                    imageVector = if (showKey) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
+                                    contentDescription = if (showKey) "API কী লুকান" else "API কী দেখুন",
+                                    tint = TextSecondary
+                                )
+                            }
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = PriyaSky,
+                            unfocusedBorderColor = MidnightOutline,
+                            focusedTextColor = TextPrimary,
+                            unfocusedTextColor = TextPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("el_api_key_input")
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(
+                            onClick = {
+                                if (keyDraft.isNotBlank()) {
+                                    onConnect(keyDraft.trim())
+                                    keyDraft = ""
+                                } else if (isConnected) {
+                                    onRefreshVoices()
+                                }
+                            },
+                            enabled = !isBusy && (keyDraft.isNotBlank() || isConnected),
+                            colors = ButtonDefaults.buttonColors(containerColor = PriyaSky, contentColor = MidnightVoid),
+                            modifier = Modifier
+                                .weight(1f)
+                                .minimumInteractiveComponentSize()
+                                .testTag("el_connect_button")
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MidnightVoid)
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("যাচাই হচ্ছে...")
+                            } else {
+                                Text(if (keyDraft.isNotBlank() || !isConnected) "সংযোগ ও টেস্ট করুন" else "ভয়েস রিফ্রেশ করুন")
+                            }
+                        }
+
+                        if (isConnected) {
+                            OutlinedButton(
+                                onClick = onDisconnect,
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("el_disconnect_button")
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = null, tint = PriyaRose, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("মুছুন", color = PriyaRose)
+                            }
+                        }
+                    }
+
+                    if (isConnected) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                "ভয়েসওভারে ElevenLabs ব্যবহার করুন",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextPrimary
+                            )
+                            Switch(
+                                checked = settings.elevenLabsEnabled,
+                                onCheckedChange = onToggleEnabled,
+                                colors = SwitchDefaults.colors(checkedTrackColor = PriyaEmerald),
+                                modifier = Modifier.testTag("el_enabled_switch")
+                            )
+                        }
+                    }
+
+                    if (statusTextBn.isNotBlank()) {
+                        Text(statusTextBn, style = MaterialTheme.typography.bodySmall, color = PriyaEmerald)
+                    }
+                    if (errorTextBn.isNotBlank()) {
+                        Text(errorTextBn, style = MaterialTheme.typography.bodySmall, color = PriyaRose)
+                    }
+
+                    if (voices.isNotEmpty()) {
+                        Text(
+                            "ভয়েস নির্বাচন করুন (মাল্টি-ক্যারেক্টার সংলাপে অটোমেটিক আলাদা ভয়েস বসবে):",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            voices.forEach { voice ->
+                                val selected = voice.voiceId == (settings.elevenLabsVoiceId.ifBlank { voices.first().voiceId })
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { onSelectVoice(voice.voiceId) },
+                                    label = {
+                                        Text(
+                                            text = if (voice.descriptorLabel.isNotBlank()) "${voice.name} (${voice.descriptorLabel})" else voice.name,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = PriyaSky,
+                                        selectedLabelColor = MidnightVoid,
+                                        containerColor = MidnightSurfaceVariant,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                            }
+                        }
+                        activeVoice?.let { chosen ->
+                            OutlinedButton(
+                                onClick = { onPreviewVoice(chosen.voiceId) },
+                                enabled = !isBusy,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("el_preview_button")
+                            ) {
+                                Icon(Icons.Filled.PlayArrow, contentDescription = null, tint = PriyaTeal, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("${chosen.name} — টেস্ট শুনুন", color = PriyaTeal)
+                            }
+                        }
+                    }
+
+                    if (isConnected && quota != null && quota.limitCharacters > 0) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MidnightVoid.copy(alpha = 0.5f))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "বাকি ক্রেডিট: ${quota.remainingCharacters} / ${quota.limitCharacters} অক্ষর",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextPrimary
+                                )
+                                if (quota.tier.isNotBlank()) {
+                                    Text(
+                                        quota.tier.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PriyaSky
+                                    )
+                                }
+                            }
+                            LinearProgressIndicator(
+                                progress = { quota.usageFraction },
+                                color = if (quota.usageFraction > 0.85f) PriyaRose else PriyaEmerald,
+                                trackColor = MidnightSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(6.dp))
+                            )
+                        }
+                    }
+
+                    if (isConnected) {
+                        Text("মডেল নির্বাচন করুন:", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ELEVENLABS_MODEL_OPTIONS.forEach { opt ->
+                                FilterChip(
+                                    selected = settings.elevenLabsModelId == opt.id,
+                                    onClick = { onSelectModel(opt.id) },
+                                    label = { Text("${opt.labelBn} (${opt.noteBn})") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = PriyaTeal,
+                                        selectedLabelColor = MidnightVoid,
+                                        containerColor = MidnightSurfaceVariant,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MidnightVoid.copy(alpha = 0.48f))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "Sound Effects (SFX v2) স্টুডিও",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PriyaAmber
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                sfxPresetPrompts.forEach { (promptEn, labelBn) ->
+                                    FilterChip(
+                                        selected = sfxPrompt == promptEn,
+                                        onClick = { sfxPrompt = promptEn },
+                                        label = { Text(labelBn) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = PriyaAmber,
+                                            selectedLabelColor = MidnightVoid,
+                                            containerColor = MidnightSurfaceVariant,
+                                            labelColor = TextSecondary
+                                        )
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = sfxPrompt,
+                                onValueChange = { sfxPrompt = it },
+                                placeholder = { Text("ইংরেজিতে লিখুন: যেমন epic thunder boom") },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = PriyaAmber,
+                                    unfocusedBorderColor = MidnightOutline,
+                                    focusedTextColor = TextPrimary,
+                                    unfocusedTextColor = TextPrimary
+                                ),
+                                modifier = Modifier.fillMaxWidth().testTag("el_sfx_input")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(2, 4, 6).forEach { sec ->
+                                    FilterChip(
+                                        selected = sfxDurationSec == sec,
+                                        onClick = { sfxDurationSec = sec },
+                                        label = { Text("${sec}s") }
+                                    )
+                                }
+                                Spacer(modifier = Modifier.weight(1f))
+                                Button(
+                                    onClick = { onGenerateSfx(sfxPrompt.trim(), sfxDurationSec.toFloat()) },
+                                    enabled = sfxPrompt.isNotBlank() && !isSfxBusy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = PriyaAmber, contentColor = MidnightVoid),
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("el_sfx_generate_button")
+                                ) {
+                                    if (isSfxBusy) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MidnightVoid)
+                                    } else {
+                                        Text("SFX শুনুন")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (isConnected && quota != null && quota.limitCharacters > 0) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MidnightVoid.copy(alpha = 0.5f))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "বাকি ক্রেডিট: ${quota.remainingCharacters} / ${quota.limitCharacters} অক্ষর",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextPrimary
+                                )
+                                if (quota.tier.isNotBlank()) {
+                                    Text(
+                                        quota.tier.uppercase(),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = PriyaSky
+                                    )
+                                }
+                            }
+                            LinearProgressIndicator(
+                                progress = { quota.usageFraction },
+                                color = if (quota.usageFraction > 0.85f) PriyaRose else PriyaEmerald,
+                                trackColor = MidnightSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(6.dp))
+                            )
+                        }
+                    }
+
+                    if (isConnected) {
+                        Text("মডেল নির্বাচন করুন:", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            ELEVENLABS_MODEL_OPTIONS.forEach { opt ->
+                                FilterChip(
+                                    selected = settings.elevenLabsModelId == opt.id,
+                                    onClick = { onSelectModel(opt.id) },
+                                    label = { Text("${opt.labelBn} (${opt.noteBn})") },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = PriyaTeal,
+                                        selectedLabelColor = MidnightVoid,
+                                        containerColor = MidnightSurfaceVariant,
+                                        labelColor = TextSecondary
+                                    )
+                                )
+                            }
+                        }
+
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(MidnightVoid.copy(alpha = 0.48f))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                "Sound Effects (SFX v2) স্টুডিও",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.SemiBold,
+                                color = PriyaAmber
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                sfxPresetPrompts.forEach { (promptEn, labelBn) ->
+                                    FilterChip(
+                                        selected = sfxPrompt == promptEn,
+                                        onClick = { sfxPrompt = promptEn },
+                                        label = { Text(labelBn) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = PriyaAmber,
+                                            selectedLabelColor = MidnightVoid,
+                                            containerColor = MidnightSurfaceVariant,
+                                            labelColor = TextSecondary
+                                        )
+                                    )
+                                }
+                            }
+                            OutlinedTextField(
+                                value = sfxPrompt,
+                                onValueChange = { sfxPrompt = it },
+                                placeholder = { Text("ইংরেজিতে লিখুন: যেমন epic thunder boom") },
+                                singleLine = true,
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = PriyaAmber,
+                                    unfocusedBorderColor = MidnightOutline,
+                                    focusedTextColor = TextPrimary,
+                                    unfocusedTextColor = TextPrimary
+                                ),
+                                modifier = Modifier.fillMaxWidth().testTag("el_sfx_input")
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                listOf(2, 4, 6).forEach { sec ->
+                                    FilterChip(
+                                        selected = sfxDurationSec == sec,
+                                        onClick = { sfxDurationSec = sec },
+                                        label = { Text("${sec}s") }
+                                    )
+                                }
+                                Spacer(modifier = Modifier.weight(1f))
+                                Button(
+                                    onClick = { onGenerateSfx(sfxPrompt.trim(), sfxDurationSec.toFloat()) },
+                                    enabled = sfxPrompt.isNotBlank() && !isSfxBusy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = PriyaAmber, contentColor = MidnightVoid),
+                                    modifier = Modifier.minimumInteractiveComponentSize().testTag("el_sfx_generate_button")
+                                ) {
+                                    if (isSfxBusy) {
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MidnightVoid)
+                                    } else {
+                                        Text("SFX শুনুন")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Text(
+                        "টিপস: ফ্রি প্ল্যানে মাসিক ক্যারেক্টার লিমিট থাকে। ক্রেডিট শেষ বা অফলাইন হলে অ্যাপ স্বয়ংক্রিয়ভাবে built-in অ্যান্ড্রয়েড ভয়েস ব্যবহার করবে।",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextSecondary
+                    )
                 }
             }
         }

@@ -291,6 +291,20 @@ fun SmartHubScreen(
     onSpeakCharacterVoiceLine: (VideoStudioCharacterVoice) -> Unit = {},
     onPlayAllCharacterVoices: (String) -> Unit = {},
     onStopVoiceoverPlayback: () -> Unit = {},
+    elevenLabsVoices: List<com.example.ai.ElevenLabsVoice> = emptyList(),
+    elevenLabsQuota: com.example.ai.ElevenLabsQuota? = null,
+    isElevenLabsBusy: Boolean = false,
+    isElevenLabsSfxBusy: Boolean = false,
+    elevenLabsStatusBn: String = "",
+    elevenLabsErrorBn: String = "",
+    onConnectElevenLabs: (String) -> Unit = {},
+    onRefreshElevenLabsVoices: () -> Unit = {},
+    onSelectElevenLabsVoice: (String) -> Unit = {},
+    onSelectElevenLabsModel: (String) -> Unit = {},
+    onToggleElevenLabsEnabled: (Boolean) -> Unit = {},
+    onDisconnectElevenLabs: () -> Unit = {},
+    onPreviewElevenLabsVoice: (String) -> Unit = {},
+    onGenerateElevenLabsSfx: (String, Float) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var activeSection by remember { mutableStateOf(requestedSection ?: HubSection.AVATAR_STUDIO) }
@@ -577,6 +591,21 @@ fun SmartHubScreen(
             )
 
             HubSection.VIDEO_STUDIO -> smartHubVideoStudioSection(
+                settings = settings,
+                elevenLabsVoices = elevenLabsVoices,
+                elevenLabsQuota = elevenLabsQuota,
+                isElevenLabsBusy = isElevenLabsBusy,
+                isElevenLabsSfxBusy = isElevenLabsSfxBusy,
+                elevenLabsStatusBn = elevenLabsStatusBn,
+                elevenLabsErrorBn = elevenLabsErrorBn,
+                onConnectElevenLabs = onConnectElevenLabs,
+                onRefreshElevenLabsVoices = onRefreshElevenLabsVoices,
+                onSelectElevenLabsVoice = onSelectElevenLabsVoice,
+                onSelectElevenLabsModel = onSelectElevenLabsModel,
+                onToggleElevenLabsEnabled = onToggleElevenLabsEnabled,
+                onDisconnectElevenLabs = onDisconnectElevenLabs,
+                onPreviewElevenLabsVoice = onPreviewElevenLabsVoice,
+                onGenerateElevenLabsSfx = onGenerateElevenLabsSfx,
                 projects = videoStudioProjects,
                 activeProjectId = activeVideoProjectId,
                 busyRoles = videoStudioBusyRoles,

@@ -201,26 +201,6 @@ fun PriyaAssistantApp(
     val statusBanner by viewModel.statusBanner.collectAsStateWithLifecycle()
     val incomingScreenShareRequest by viewModel.incomingScreenShareRequest.collectAsStateWithLifecycle()
     val isScreenSharingLocally by viewModel.isScreenSharingLocally.collectAsStateWithLifecycle()
-    val workflowPipelines by viewModel.workflowPipelines.collectAsStateWithLifecycle()
-    val isWorkflowBusy by viewModel.isWorkflowBusy.collectAsStateWithLifecycle()
-    val customAiBots by viewModel.customAiBots.collectAsStateWithLifecycle()
-    val isCustomBotBusy by viewModel.isCustomBotBusy.collectAsStateWithLifecycle()
-    val scamAlerts by viewModel.scamAlerts.collectAsStateWithLifecycle()
-    val isScamScanBusy by viewModel.isScamScanBusy.collectAsStateWithLifecycle()
-    val lastScamScanResult by viewModel.lastScamScanResult.collectAsStateWithLifecycle()
-    val dailyBriefings by viewModel.dailyBriefings.collectAsStateWithLifecycle()
-    val isBriefingBusy by viewModel.isBriefingBusy.collectAsStateWithLifecycle()
-    val videoStudioProjects by viewModel.videoStudioProjects.collectAsStateWithLifecycle()
-    val activeVideoProjectId by viewModel.activeVideoProjectId.collectAsStateWithLifecycle()
-    val videoStudioBusyRoles by viewModel.videoStudioBusyRoles.collectAsStateWithLifecycle()
-    val isVideoStudioPipelineBusy by viewModel.isVideoStudioPipelineBusy.collectAsStateWithLifecycle()
-    val isVideoThumbBusy by viewModel.isVideoThumbBusy.collectAsStateWithLifecycle()
-    val activeVideoProject = remember(videoStudioProjects, activeVideoProjectId) {
-        videoStudioProjects.firstOrNull { it.id == activeVideoProjectId } ?: videoStudioProjects.firstOrNull()
-    }
-    val activeCharacterVoices = remember(activeVideoProject) {
-        viewModel.extractCharacterVoicesForProject(activeVideoProject)
-    }
 
     var currentTab by remember { mutableStateOf(PriyaTab.VOICE) }
     var requestedHubSection by remember { mutableStateOf<HubSection?>(null) }
@@ -629,182 +609,14 @@ fun PriyaAssistantApp(
                         modifier = Modifier.weight(1f)
                     )
 
-                    PriyaTab.HUB -> SmartHubScreen(
-                        settings = settings,
-                        permissions = permissions,
-                        squadTasks = squadTasks,
-                        squadBusyState = squadBusyState,
-                        onAssignSquadTask = { agent, p -> viewModel.assignTaskToSquad(agent, p) },
-                        onDeleteSquadTask = { viewModel.deleteSquadTask(it) },
-                        onClearSquadTasks = { viewModel.clearSquadTasks() },
-                        floatingOrbVisible = floatingOrbVisible,
-                        isVisionBusy = isVisionBusy,
-                        lastVisionResult = lastVisionResult,
-                        isDocBusy = isDocBusy,
-                        lastDocumentScan = lastDocumentScan,
-                        imageGenState = imageGenState,
-                        interpreterTurns = interpreterTurns,
-                        isInterpreterBusy = isInterpreterBusy,
-                        isRecordingMeeting = isRecordingMeeting,
-                        meetingElapsedSeconds = meetingElapsedSeconds,
-                        isMeetingBusy = isMeetingBusy,
-                        lastMeetingSummary = lastMeetingSummary,
-                        antiTheftState = antiTheftState,
-                        sosActiveMessage = sosActiveMessage,
-                        voiceEnrollmentState = voiceEnrollmentState,
-                        intruderLogs = intruderLogs,
-                        appUsageStats = appUsageStats,
-                        financeTransactions = financeTransactions,
-                        currentWifiSsid = currentWifiSsid,
-                        smartRules = smartRules,
-                        incomingCallerLabel = incomingCallerLabel,
-                        memories = memories,
-                        voiceNotes = voiceNotes,
-                        reminders = reminders,
-                        onToggleOwnerVoiceLock = { viewModel.setOwnerVoiceLockEnabled(it) },
-                        onToggleAntiNoiseStrict = { viewModel.setAntiNoiseStrictMode(it) },
-                        onSetVoiceMatchThreshold = { viewModel.setVoiceMatchThreshold(it) },
-                        onRecordVoiceSample = { viewModel.recordNextVoiceprintSample() },
-                        onTestOwnerVoiceMatch = { viewModel.testOwnerVoiceMatch() },
-                        onClearVoiceprint = { viewModel.clearOwnerVoiceprint() },
-                        onToggleFloatingOrb = { viewModel.setFloatingOrbEnabled(it) },
-                        onOpenOverlaySettings = openOverlaySettings,
-                        onTranslateCurrentScreen = { viewModel.translateCurrentScreen() },
-                        onAnalyzeCameraBitmap = { bitmap, q -> viewModel.analyzeBitmap(bitmap, q) },
-                        onAnalyzePickedUri = { uri, q -> viewModel.analyzePickedImageUri(uri, q) },
-                        onClearVisionResult = { viewModel.clearVisionResult() },
-                        onScanDocumentBitmap = { viewModel.scanDocumentBitmap(it) },
-                        onScanDocumentUri = { viewModel.scanDocumentUri(it) },
-                        onSaveScannedBillToFinance = { viewModel.saveScannedBillToFinance(it) },
-                        onClearDocumentScan = { viewModel.clearDocumentScan() },
-                        onGenerateAiImage = { prompt, aspect -> viewModel.generateAiImage(prompt, aspect) },
-                        onSaveGeneratedImage = { viewModel.saveGeneratedImageToGallery(it) },
-                        onShareGeneratedImage = { bmp, cap -> viewModel.shareGeneratedImage(bmp, cap) },
-                        onTranslateInterpreterTurn = { text, src, tgt -> viewModel.translateInterpreterTurn(text, src, tgt) },
-                        onClearInterpreterTurns = { viewModel.clearInterpreterTurns() },
-                        onToggleMeetingRecording = { viewModel.toggleMeetingRecording() },
-                        onSaveMeetingSummaryToNotes = { viewModel.saveMeetingSummaryToNotes(it) },
-                        onClearMeetingSummary = { viewModel.clearMeetingSummary() },
-                        onUpdateSosConfig = { en, phr, nm, ph -> viewModel.updateSosConfig(en, phr, nm, ph) },
-                        onTriggerSosNow = { viewModel.triggerSosNow() },
-                        onStopSosAlert = { viewModel.stopSosAlert() },
-                        onSetPocketGuard = { viewModel.setPocketGuard(it) },
-                        onSetChargerGuard = { viewModel.setChargerGuard(it) },
-                        onSetMotionGuard = { viewModel.setMotionGuard(it) },
-                        onStopAntiTheftAlarm = { viewModel.stopAntiTheftAlarm() },
-                        onToggleIntruderSelfie = { viewModel.setIntruderSelfieEnabled(it) },
-                        onDeleteIntruderLog = { viewModel.deleteIntruderLog(it) },
-                        onClearIntruderLogs = { viewModel.clearIntruderLogs() },
-                        onTestIntruderCapture = { viewModel.testIntruderCapture() },
-                        onRequestCameraPermission = requestCameraPerm,
-                        onStartFocusSession = { viewModel.startFocusSession(it) },
-                        onStopFocusSession = { viewModel.stopFocusSession() },
-                        onSetAppDailyLimit = { pkg, name, mins -> viewModel.setAppDailyLimit(pkg, name, mins) },
-                        onRefreshUsageStats = { viewModel.refreshWellbeingAndAutomation() },
-                        onToggleFinanceAutoTrack = { viewModel.setFinanceAutoTrack(it) },
-                        onAddManualFinance = { t, a, title, prov -> viewModel.addManualFinance(t, a, title, prov) },
-                        onDeleteFinance = { viewModel.deleteFinanceTransaction(it) },
-                        onAddWifiRule = { name, ssid, key -> viewModel.addWifiSmartRule(name, ssid, key) },
-                        onAddLocationRule = { name, key -> viewModel.addCurrentLocationSmartRule(name, key) },
-                        onToggleRule = { viewModel.toggleSmartRule(it) },
-                        onDeleteRule = { viewModel.deleteSmartRule(it) },
-                        onEvaluateRulesNow = { viewModel.evaluateSmartRulesNow() },
-                        onRunRoutineMacro = { viewModel.runRoutineMacro(it) },
-                        onAddMemory = { viewModel.addMemory(it) },
-                        onDeleteMemory = { viewModel.deleteMemory(it) },
-                        onAddVoiceNote = { title, body -> viewModel.addVoiceNote(title, body) },
-                        onDeleteVoiceNote = { viewModel.deleteVoiceNote(it) },
-                        onCreateReminder = { title, mins -> viewModel.createReminder(title, mins) },
-                        onToggleReminderCompleted = { viewModel.toggleReminderCompleted(it) },
-                        onDeleteReminder = { viewModel.deleteReminder(it) },
-                        onAnswerCall = { viewModel.answerIncomingCall() },
-                        onRejectCall = { viewModel.rejectIncomingCall() },
-                        currentDeviceId = com.example.di.PriyaAppGraph.get(context).remoteControllerSync.deviceId,
-                        currentDeviceName = com.example.di.PriyaAppGraph.get(context).remoteControllerSync.deviceName,
-                        isScreenSharingLocally = isScreenSharingLocally,
-                        onStartLocalScreenShare = startMediaProjectionCapture,
-                        onStopLocalScreenShare = { viewModel.stopLocalScreenShare() },
-                        onSendRemoteCommand = { targetId, action, x, y, extra -> viewModel.sendRemoteControlCommand(targetId, action, x, y, extra) },
+                    PriyaTab.HUB -> SmartHubTabRoute(
+                        viewModel = viewModel,
+                        context = context,
                         requestedSection = requestedHubSection,
                         onClearRequestedSection = { requestedHubSection = null },
-                        liveState = liveState,
-                        speechLevel = speechLevel,
-                        isTtsSpeaking = isTtsSpeaking,
-                        floatingCharacterVisible = floatingCharacterVisible,
-                        onSelectAvatarOutfit = { viewModel.setAvatarOutfit(it) },
-                        onImportCustomOutfit = { slot, uri -> viewModel.importCustomOutfitPhoto(slot, uri) },
-                        onToggleHomeAnimation = { viewModel.setAvatarHomeAnimEnabled(it) },
-                        onToggleFloatingCharacter = { viewModel.setFloatingCharacterEnabled(it) },
-                        onPinHomeWidget = { viewModel.requestPinPriyaHomeWidget() },
-                        onSetWallpaper = { viewModel.setWallpaperFromSelectedAvatar(it) },
-                        onTestCharacterMotion = { viewModel.testAvatarSpeechAndMotion() },
-                        omnichannelMessages = omnichannelMessages,
-                        onAddOmnichannelMessage = { p, s, t -> viewModel.addOmnichannelMessage(p, s, t) },
-                        savedAiKeys = savedAiKeys,
-                        isCheckingAiKey = isCheckingAiKey,
-                        lastKeyInspection = lastKeyInspection,
-                        isSandboxTestingKey = isSandboxTestingKey,
-                        sandboxTestReply = sandboxTestReply,
-                        onDetectAiKeyHint = { key, url -> viewModel.detectAiKeyHint(key, url) },
-                        onInspectAndAddAiKey = { key, label, url, prov -> viewModel.inspectAndAddAiKey(key, label, url, prov) },
-                        onReverifyAiKey = { viewModel.reverifySavedAiKey(it) },
-                        onSetActiveCustomAiKey = { viewModel.setActiveCustomAiKey(it) },
-                        onUpdateAiKeyModel = { id, m -> viewModel.updateSavedAiKeyModel(id, m) },
-                        onDeleteAiKey = { viewModel.deleteSavedAiKey(it) },
-                        onTestSandboxWithKey = { item, p -> viewModel.testSandboxWithSavedKey(item, p) },
-                        onClearKeyInspection = { viewModel.clearKeyInspectionState() },
-                        onSelectBuiltInFreeModel = { viewModel.selectBuiltInFreeModel(it) },
-                        onActivateExternalPreset = { viewModel.activateExternalPresetIfAvailable(it) },
-                        workflowPipelines = workflowPipelines,
-                        isWorkflowBusy = isWorkflowBusy,
-                        onSaveWorkflowPipeline = { n, t, kw, ai, instr, act ->
-                            viewModel.saveWorkflowPipeline(n, t, kw, ai, instr, act)
-                        },
-                        onToggleWorkflowPipeline = { viewModel.toggleWorkflowPipeline(it) },
-                        onDeleteWorkflowPipeline = { viewModel.deleteWorkflowPipeline(it) },
-                        onRunWorkflowPipelineNow = { wf, inp -> viewModel.runWorkflowPipelineNow(wf, inp) },
-                        customAiBots = customAiBots,
-                        isCustomBotBusy = isCustomBotBusy,
-                        onCreateCustomAiBot = { n, r, tag, prompt, col ->
-                            viewModel.createCustomAiBot(n, r, tag, prompt, col)
-                        },
-                        onDeleteCustomAiBot = { viewModel.deleteCustomAiBot(it) },
-                        onRunCustomAiBotTask = { bot, p -> viewModel.runCustomAiBotTask(bot, p) },
-                        scamAlerts = scamAlerts,
-                        isScamScanBusy = isScamScanBusy,
-                        lastScamScanResult = lastScamScanResult,
-                        onToggleScamShield = { viewModel.setScamShieldEnabled(it) },
-                        onScanTextOrUrlForScam = { viewModel.scanTextOrUrlForScam(it) },
-                        onDeleteScamAlert = { viewModel.deleteScamAlert(it) },
-                        onClearScamAlerts = { viewModel.clearScamAlerts() },
-                        dailyBriefings = dailyBriefings,
-                        isBriefingBusy = isBriefingBusy,
-                        onGenerateDailyBriefingNow = { period, speak -> viewModel.generateDailyBriefingNow(period, speak) },
-                        onSpeakDailyBriefing = { viewModel.speakDailyBriefing(it) },
-                        onDeleteDailyBriefing = { viewModel.deleteDailyBriefing(it) },
-                        onUpdateBriefingSchedule = { mEn, mHr, nEn, nHr ->
-                            viewModel.updateBriefingSchedule(mEn, mHr, nEn, nHr)
-                        },
-                        videoStudioProjects = videoStudioProjects,
-                        activeVideoProjectId = activeVideoProjectId,
-                        videoStudioBusyRoles = videoStudioBusyRoles,
-                        isVideoStudioPipelineBusy = isVideoStudioPipelineBusy,
-                        isVideoThumbBusy = isVideoThumbBusy,
-                        activeCharacterVoices = activeCharacterVoices,
-                        onCreateAndStartVideoProject = { topic, plat, dur, mood, chars ->
-                            viewModel.createAndStartVideoProject(topic, plat, dur, mood, chars)
-                        },
-                        onSelectVideoProject = { viewModel.selectVideoProject(it) },
-                        onDeleteVideoProject = { viewModel.deleteVideoProject(it) },
-                        onRunVideoCrewBatch = { id, phase -> viewModel.runVideoCrewBatch(id, phase) },
-                        onRunVideoCrewAgent = { id, role -> viewModel.runVideoCrewAgent(id, role) },
-                        onApplyVideoCrewCorrection = { id, role, note ->
-                            viewModel.applyVideoCrewCorrection(id, role, note)
-                        },
-                        onGenerateVideoThumbnail = { viewModel.generateVideoThumbnail(it) },
-                        onSpeakCharacterVoiceLine = { viewModel.speakCharacterVoiceLine(it) },
-                        onPlayAllCharacterVoices = { viewModel.playAllCharacterVoiceovers(it) },
-                        onStopVoiceoverPlayback = { viewModel.stopVoiceoverPlayback() },
+                        openOverlaySettings = openOverlaySettings,
+                        requestCameraPerm = requestCameraPerm,
+                        startMediaProjectionCapture = startMediaProjectionCapture,
                         modifier = Modifier.weight(1f)
                     )
 
@@ -899,4 +711,275 @@ fun PriyaAssistantApp(
             }
         }
     }
+}
+
+@Composable
+private fun SmartHubTabRoute(
+    viewModel: PriyaViewModel,
+    context: Context,
+    requestedSection: HubSection?,
+    onClearRequestedSection: () -> Unit,
+    openOverlaySettings: () -> Unit,
+    requestCameraPerm: () -> Unit,
+    startMediaProjectionCapture: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val permissions by viewModel.permissionsStatus.collectAsStateWithLifecycle()
+    val liveState by viewModel.liveState.collectAsStateWithLifecycle()
+    val squadTasks by viewModel.squadTasks.collectAsStateWithLifecycle()
+    val squadBusyState by viewModel.squadBusyState.collectAsStateWithLifecycle()
+    val floatingOrbVisible by viewModel.floatingOrbVisible.collectAsStateWithLifecycle()
+    val isVisionBusy by viewModel.isVisionBusy.collectAsStateWithLifecycle()
+    val lastVisionResult by viewModel.lastVisionResult.collectAsStateWithLifecycle()
+    val isDocBusy by viewModel.isDocBusy.collectAsStateWithLifecycle()
+    val lastDocumentScan by viewModel.lastDocumentScan.collectAsStateWithLifecycle()
+    val imageGenState by viewModel.imageGenState.collectAsStateWithLifecycle()
+    val interpreterTurns by viewModel.interpreterTurns.collectAsStateWithLifecycle()
+    val isInterpreterBusy by viewModel.isInterpreterBusy.collectAsStateWithLifecycle()
+    val isRecordingMeeting by viewModel.isRecordingMeeting.collectAsStateWithLifecycle()
+    val meetingElapsedSeconds by viewModel.meetingElapsedSeconds.collectAsStateWithLifecycle()
+    val isMeetingBusy by viewModel.isMeetingBusy.collectAsStateWithLifecycle()
+    val lastMeetingSummary by viewModel.lastMeetingSummary.collectAsStateWithLifecycle()
+    val antiTheftState by viewModel.antiTheftState.collectAsStateWithLifecycle()
+    val sosActiveMessage by viewModel.sosActiveMessage.collectAsStateWithLifecycle()
+    val voiceEnrollmentState by viewModel.voiceEnrollmentState.collectAsStateWithLifecycle()
+    val intruderLogs by viewModel.intruderLogs.collectAsStateWithLifecycle()
+    val appUsageStats by viewModel.appUsageStats.collectAsStateWithLifecycle()
+    val financeTransactions by viewModel.financeTransactions.collectAsStateWithLifecycle()
+    val currentWifiSsid by viewModel.currentWifiSsid.collectAsStateWithLifecycle()
+    val smartRules by viewModel.smartRules.collectAsStateWithLifecycle()
+    val incomingCallerLabel by viewModel.incomingCallerLabel.collectAsStateWithLifecycle()
+    val memories by viewModel.memories.collectAsStateWithLifecycle()
+    val voiceNotes by viewModel.voiceNotes.collectAsStateWithLifecycle()
+    val reminders by viewModel.reminders.collectAsStateWithLifecycle()
+    val isScreenSharingLocally by viewModel.isScreenSharingLocally.collectAsStateWithLifecycle()
+    val speechLevel by AppStateBus.priyaSpeechLevel.collectAsStateWithLifecycle()
+    val isTtsSpeaking by AppStateBus.isTtsSpeaking.collectAsStateWithLifecycle()
+    val floatingCharacterVisible by viewModel.floatingCharacterVisible.collectAsStateWithLifecycle()
+    val omnichannelMessages by viewModel.omnichannelMessages.collectAsStateWithLifecycle()
+    val savedAiKeys by viewModel.savedAiKeys.collectAsStateWithLifecycle()
+    val isCheckingAiKey by viewModel.isCheckingAiKey.collectAsStateWithLifecycle()
+    val lastKeyInspection by viewModel.lastKeyInspection.collectAsStateWithLifecycle()
+    val isSandboxTestingKey by viewModel.isSandboxTestingKey.collectAsStateWithLifecycle()
+    val sandboxTestReply by viewModel.sandboxTestReply.collectAsStateWithLifecycle()
+    val workflowPipelines by viewModel.workflowPipelines.collectAsStateWithLifecycle()
+    val isWorkflowBusy by viewModel.isWorkflowBusy.collectAsStateWithLifecycle()
+    val customAiBots by viewModel.customAiBots.collectAsStateWithLifecycle()
+    val isCustomBotBusy by viewModel.isCustomBotBusy.collectAsStateWithLifecycle()
+    val scamAlerts by viewModel.scamAlerts.collectAsStateWithLifecycle()
+    val isScamScanBusy by viewModel.isScamScanBusy.collectAsStateWithLifecycle()
+    val lastScamScanResult by viewModel.lastScamScanResult.collectAsStateWithLifecycle()
+    val dailyBriefings by viewModel.dailyBriefings.collectAsStateWithLifecycle()
+    val isBriefingBusy by viewModel.isBriefingBusy.collectAsStateWithLifecycle()
+    val videoStudioProjects by viewModel.videoStudioProjects.collectAsStateWithLifecycle()
+    val activeVideoProjectId by viewModel.activeVideoProjectId.collectAsStateWithLifecycle()
+    val videoStudioBusyRoles by viewModel.videoStudioBusyRoles.collectAsStateWithLifecycle()
+    val isVideoStudioPipelineBusy by viewModel.isVideoStudioPipelineBusy.collectAsStateWithLifecycle()
+    val isVideoThumbBusy by viewModel.isVideoThumbBusy.collectAsStateWithLifecycle()
+    val elevenLabsVoices by viewModel.elevenLabsVoices.collectAsStateWithLifecycle()
+    val elevenLabsQuota by viewModel.elevenLabsQuota.collectAsStateWithLifecycle()
+    val isElevenLabsBusy by viewModel.isElevenLabsBusy.collectAsStateWithLifecycle()
+    val isElevenLabsSfxBusy by viewModel.isElevenLabsSfxBusy.collectAsStateWithLifecycle()
+    val elevenLabsStatusBn by viewModel.elevenLabsStatusBn.collectAsStateWithLifecycle()
+    val elevenLabsErrorBn by viewModel.elevenLabsErrorBn.collectAsStateWithLifecycle()
+    val activeVideoProject = remember(videoStudioProjects, activeVideoProjectId) {
+        videoStudioProjects.firstOrNull { it.id == activeVideoProjectId } ?: videoStudioProjects.firstOrNull()
+    }
+    val activeCharacterVoices = remember(activeVideoProject) {
+        viewModel.extractCharacterVoicesForProject(activeVideoProject)
+    }
+
+    SmartHubScreen(
+        settings = settings,
+        permissions = permissions,
+        squadTasks = squadTasks,
+        squadBusyState = squadBusyState,
+        onAssignSquadTask = { agent, p -> viewModel.assignTaskToSquad(agent, p) },
+        onDeleteSquadTask = { viewModel.deleteSquadTask(it) },
+        onClearSquadTasks = { viewModel.clearSquadTasks() },
+        floatingOrbVisible = floatingOrbVisible,
+        isVisionBusy = isVisionBusy,
+        lastVisionResult = lastVisionResult,
+        isDocBusy = isDocBusy,
+        lastDocumentScan = lastDocumentScan,
+        imageGenState = imageGenState,
+        interpreterTurns = interpreterTurns,
+        isInterpreterBusy = isInterpreterBusy,
+        isRecordingMeeting = isRecordingMeeting,
+        meetingElapsedSeconds = meetingElapsedSeconds,
+        isMeetingBusy = isMeetingBusy,
+        lastMeetingSummary = lastMeetingSummary,
+        antiTheftState = antiTheftState,
+        sosActiveMessage = sosActiveMessage,
+        voiceEnrollmentState = voiceEnrollmentState,
+        intruderLogs = intruderLogs,
+        appUsageStats = appUsageStats,
+        financeTransactions = financeTransactions,
+        currentWifiSsid = currentWifiSsid,
+        smartRules = smartRules,
+        incomingCallerLabel = incomingCallerLabel,
+        memories = memories,
+        voiceNotes = voiceNotes,
+        reminders = reminders,
+        onToggleOwnerVoiceLock = { viewModel.setOwnerVoiceLockEnabled(it) },
+        onToggleAntiNoiseStrict = { viewModel.setAntiNoiseStrictMode(it) },
+        onSetVoiceMatchThreshold = { viewModel.setVoiceMatchThreshold(it) },
+        onRecordVoiceSample = { viewModel.recordNextVoiceprintSample() },
+        onTestOwnerVoiceMatch = { viewModel.testOwnerVoiceMatch() },
+        onClearVoiceprint = { viewModel.clearOwnerVoiceprint() },
+        onToggleFloatingOrb = { viewModel.setFloatingOrbEnabled(it) },
+        onOpenOverlaySettings = openOverlaySettings,
+        onTranslateCurrentScreen = { viewModel.translateCurrentScreen() },
+        onAnalyzeCameraBitmap = { bitmap, q -> viewModel.analyzeBitmap(bitmap, q) },
+        onAnalyzePickedUri = { uri, q -> viewModel.analyzePickedImageUri(uri, q) },
+        onClearVisionResult = { viewModel.clearVisionResult() },
+        onScanDocumentBitmap = { viewModel.scanDocumentBitmap(it) },
+        onScanDocumentUri = { viewModel.scanDocumentUri(it) },
+        onSaveScannedBillToFinance = { viewModel.saveScannedBillToFinance(it) },
+        onClearDocumentScan = { viewModel.clearDocumentScan() },
+        onGenerateAiImage = { prompt, aspect -> viewModel.generateAiImage(prompt, aspect) },
+        onSaveGeneratedImage = { viewModel.saveGeneratedImageToGallery(it) },
+        onShareGeneratedImage = { bmp, cap -> viewModel.shareGeneratedImage(bmp, cap) },
+        onTranslateInterpreterTurn = { text, src, tgt -> viewModel.translateInterpreterTurn(text, src, tgt) },
+        onClearInterpreterTurns = { viewModel.clearInterpreterTurns() },
+        onToggleMeetingRecording = { viewModel.toggleMeetingRecording() },
+        onSaveMeetingSummaryToNotes = { viewModel.saveMeetingSummaryToNotes(it) },
+        onClearMeetingSummary = { viewModel.clearMeetingSummary() },
+        onUpdateSosConfig = { en, phr, nm, ph -> viewModel.updateSosConfig(en, phr, nm, ph) },
+        onTriggerSosNow = { viewModel.triggerSosNow() },
+        onStopSosAlert = { viewModel.stopSosAlert() },
+        onSetPocketGuard = { viewModel.setPocketGuard(it) },
+        onSetChargerGuard = { viewModel.setChargerGuard(it) },
+        onSetMotionGuard = { viewModel.setMotionGuard(it) },
+        onStopAntiTheftAlarm = { viewModel.stopAntiTheftAlarm() },
+        onToggleIntruderSelfie = { viewModel.setIntruderSelfieEnabled(it) },
+        onDeleteIntruderLog = { viewModel.deleteIntruderLog(it) },
+        onClearIntruderLogs = { viewModel.clearIntruderLogs() },
+        onTestIntruderCapture = { viewModel.testIntruderCapture() },
+        onRequestCameraPermission = requestCameraPerm,
+        onStartFocusSession = { viewModel.startFocusSession(it) },
+        onStopFocusSession = { viewModel.stopFocusSession() },
+        onSetAppDailyLimit = { pkg, name, mins -> viewModel.setAppDailyLimit(pkg, name, mins) },
+        onRefreshUsageStats = { viewModel.refreshWellbeingAndAutomation() },
+        onToggleFinanceAutoTrack = { viewModel.setFinanceAutoTrack(it) },
+        onAddManualFinance = { t, a, title, prov -> viewModel.addManualFinance(t, a, title, prov) },
+        onDeleteFinance = { viewModel.deleteFinanceTransaction(it) },
+        onAddWifiRule = { name, ssid, key -> viewModel.addWifiSmartRule(name, ssid, key) },
+        onAddLocationRule = { name, key -> viewModel.addCurrentLocationSmartRule(name, key) },
+        onToggleRule = { viewModel.toggleSmartRule(it) },
+        onDeleteRule = { viewModel.deleteSmartRule(it) },
+        onEvaluateRulesNow = { viewModel.evaluateSmartRulesNow() },
+        onRunRoutineMacro = { viewModel.runRoutineMacro(it) },
+        onAddMemory = { viewModel.addMemory(it) },
+        onDeleteMemory = { viewModel.deleteMemory(it) },
+        onAddVoiceNote = { title, body -> viewModel.addVoiceNote(title, body) },
+        onDeleteVoiceNote = { viewModel.deleteVoiceNote(it) },
+        onCreateReminder = { title, mins -> viewModel.createReminder(title, mins) },
+        onToggleReminderCompleted = { viewModel.toggleReminderCompleted(it) },
+        onDeleteReminder = { viewModel.deleteReminder(it) },
+        onAnswerCall = { viewModel.answerIncomingCall() },
+        onRejectCall = { viewModel.rejectIncomingCall() },
+        currentDeviceId = com.example.di.PriyaAppGraph.get(context).remoteControllerSync.deviceId,
+        currentDeviceName = com.example.di.PriyaAppGraph.get(context).remoteControllerSync.deviceName,
+        isScreenSharingLocally = isScreenSharingLocally,
+        onStartLocalScreenShare = startMediaProjectionCapture,
+        onStopLocalScreenShare = { viewModel.stopLocalScreenShare() },
+        onSendRemoteCommand = { targetId, action, x, y, extra -> viewModel.sendRemoteControlCommand(targetId, action, x, y, extra) },
+        requestedSection = requestedSection,
+        onClearRequestedSection = onClearRequestedSection,
+        liveState = liveState,
+        speechLevel = speechLevel,
+        isTtsSpeaking = isTtsSpeaking,
+        floatingCharacterVisible = floatingCharacterVisible,
+        onSelectAvatarOutfit = { viewModel.setAvatarOutfit(it) },
+        onImportCustomOutfit = { slot, uri -> viewModel.importCustomOutfitPhoto(slot, uri) },
+        onToggleHomeAnimation = { viewModel.setAvatarHomeAnimEnabled(it) },
+        onToggleFloatingCharacter = { viewModel.setFloatingCharacterEnabled(it) },
+        onPinHomeWidget = { viewModel.requestPinPriyaHomeWidget() },
+        onSetWallpaper = { viewModel.setWallpaperFromSelectedAvatar(it) },
+        onTestCharacterMotion = { viewModel.testAvatarSpeechAndMotion() },
+        omnichannelMessages = omnichannelMessages,
+        onAddOmnichannelMessage = { p, s, t -> viewModel.addOmnichannelMessage(p, s, t) },
+        savedAiKeys = savedAiKeys,
+        isCheckingAiKey = isCheckingAiKey,
+        lastKeyInspection = lastKeyInspection,
+        isSandboxTestingKey = isSandboxTestingKey,
+        sandboxTestReply = sandboxTestReply,
+        onDetectAiKeyHint = { key, url -> viewModel.detectAiKeyHint(key, url) },
+        onInspectAndAddAiKey = { key, label, url, prov -> viewModel.inspectAndAddAiKey(key, label, url, prov) },
+        onReverifyAiKey = { viewModel.reverifySavedAiKey(it) },
+        onSetActiveCustomAiKey = { viewModel.setActiveCustomAiKey(it) },
+        onUpdateAiKeyModel = { id, m -> viewModel.updateSavedAiKeyModel(id, m) },
+        onDeleteAiKey = { viewModel.deleteSavedAiKey(it) },
+        onTestSandboxWithKey = { item, p -> viewModel.testSandboxWithSavedKey(item, p) },
+        onClearKeyInspection = { viewModel.clearKeyInspectionState() },
+        onSelectBuiltInFreeModel = { viewModel.selectBuiltInFreeModel(it) },
+        onActivateExternalPreset = { viewModel.activateExternalPresetIfAvailable(it) },
+        workflowPipelines = workflowPipelines,
+        isWorkflowBusy = isWorkflowBusy,
+        onSaveWorkflowPipeline = { n, t, kw, ai, instr, act ->
+            viewModel.saveWorkflowPipeline(n, t, kw, ai, instr, act)
+        },
+        onToggleWorkflowPipeline = { viewModel.toggleWorkflowPipeline(it) },
+        onDeleteWorkflowPipeline = { viewModel.deleteWorkflowPipeline(it) },
+        onRunWorkflowPipelineNow = { wf, inp -> viewModel.runWorkflowPipelineNow(wf, inp) },
+        customAiBots = customAiBots,
+        isCustomBotBusy = isCustomBotBusy,
+        onCreateCustomAiBot = { n, r, tag, prompt, col ->
+            viewModel.createCustomAiBot(n, r, tag, prompt, col)
+        },
+        onDeleteCustomAiBot = { viewModel.deleteCustomAiBot(it) },
+        onRunCustomAiBotTask = { bot, p -> viewModel.runCustomAiBotTask(bot, p) },
+        scamAlerts = scamAlerts,
+        isScamScanBusy = isScamScanBusy,
+        lastScamScanResult = lastScamScanResult,
+        onToggleScamShield = { viewModel.setScamShieldEnabled(it) },
+        onScanTextOrUrlForScam = { viewModel.scanTextOrUrlForScam(it) },
+        onDeleteScamAlert = { viewModel.deleteScamAlert(it) },
+        onClearScamAlerts = { viewModel.clearScamAlerts() },
+        dailyBriefings = dailyBriefings,
+        isBriefingBusy = isBriefingBusy,
+        onGenerateDailyBriefingNow = { period, speak -> viewModel.generateDailyBriefingNow(period, speak) },
+        onSpeakDailyBriefing = { viewModel.speakDailyBriefing(it) },
+        onDeleteDailyBriefing = { viewModel.deleteDailyBriefing(it) },
+        onUpdateBriefingSchedule = { mEn, mHr, nEn, nHr ->
+            viewModel.updateBriefingSchedule(mEn, mHr, nEn, nHr)
+        },
+        videoStudioProjects = videoStudioProjects,
+        activeVideoProjectId = activeVideoProjectId,
+        videoStudioBusyRoles = videoStudioBusyRoles,
+        isVideoStudioPipelineBusy = isVideoStudioPipelineBusy,
+        isVideoThumbBusy = isVideoThumbBusy,
+        activeCharacterVoices = activeCharacterVoices,
+        onCreateAndStartVideoProject = { topic, plat, dur, mood, chars ->
+            viewModel.createAndStartVideoProject(topic, plat, dur, mood, chars)
+        },
+        onSelectVideoProject = { viewModel.selectVideoProject(it) },
+        onDeleteVideoProject = { viewModel.deleteVideoProject(it) },
+        onRunVideoCrewBatch = { id, phase -> viewModel.runVideoCrewBatch(id, phase) },
+        onRunVideoCrewAgent = { id, role -> viewModel.runVideoCrewAgent(id, role) },
+        onApplyVideoCrewCorrection = { id, role, note ->
+            viewModel.applyVideoCrewCorrection(id, role, note)
+        },
+        onGenerateVideoThumbnail = { viewModel.generateVideoThumbnail(it) },
+        onSpeakCharacterVoiceLine = { viewModel.speakCharacterVoiceLine(it) },
+        onPlayAllCharacterVoices = { viewModel.playAllCharacterVoiceovers(it) },
+        onStopVoiceoverPlayback = { viewModel.stopVoiceoverPlayback() },
+        elevenLabsVoices = elevenLabsVoices,
+        elevenLabsQuota = elevenLabsQuota,
+        isElevenLabsBusy = isElevenLabsBusy,
+        isElevenLabsSfxBusy = isElevenLabsSfxBusy,
+        elevenLabsStatusBn = elevenLabsStatusBn,
+        elevenLabsErrorBn = elevenLabsErrorBn,
+        onConnectElevenLabs = { viewModel.connectElevenLabsKey(it) },
+        onRefreshElevenLabsVoices = { viewModel.refreshElevenLabsVoices() },
+        onSelectElevenLabsVoice = { viewModel.selectElevenLabsVoice(it) },
+        onSelectElevenLabsModel = { viewModel.selectElevenLabsModel(it) },
+        onToggleElevenLabsEnabled = { viewModel.setElevenLabsEnabled(it) },
+        onDisconnectElevenLabs = { viewModel.disconnectElevenLabs() },
+        onPreviewElevenLabsVoice = { viewModel.previewElevenLabsVoice(it) },
+        onGenerateElevenLabsSfx = { prompt, dur -> viewModel.generateElevenLabsSfx(prompt, dur) },
+        modifier = modifier
+    )
 }
