@@ -221,6 +221,45 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     private val _isElevenLabsSfxBusy = MutableStateFlow(false)
     val isElevenLabsSfxBusy: StateFlow<Boolean> = _isElevenLabsSfxBusy.asStateFlow()
 
+    private val _isCloningElevenLabsVoice = MutableStateFlow(false)
+    val isCloningElevenLabsVoice: StateFlow<Boolean> = _isCloningElevenLabsVoice.asStateFlow()
+
+    val monitor2DProjects: StateFlow<List<com.example.data.Monitor2DExplainerProject>> =
+        graph.settingsRepository.liveMonitor2DProjectsFlow
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), emptyList())
+
+    private val _activeMonitor2DProjectId = MutableStateFlow<String?>(null)
+    val activeMonitor2DProjectId: StateFlow<String?> = _activeMonitor2DProjectId.asStateFlow()
+
+    private val _isGeneratingMonitor2D = MutableStateFlow(false)
+    val isGeneratingMonitor2D: StateFlow<Boolean> = _isGeneratingMonitor2D.asStateFlow()
+
+    private val _monitor2DStatusBn = MutableStateFlow("")
+    val monitor2DStatusBn: StateFlow<String> = _monitor2DStatusBn.asStateFlow()
+
+    private val _isExportingMonitor2DMp4 = MutableStateFlow(false)
+    val isExportingMonitor2DMp4: StateFlow<Boolean> = _isExportingMonitor2DMp4.asStateFlow()
+
+    private val _monitor2DExportProgress = MutableStateFlow(0f)
+    val monitor2DExportProgress: StateFlow<Float> = _monitor2DExportProgress.asStateFlow()
+
+    private val _monitor2DPlayingProjectId = MutableStateFlow<String?>(null)
+    val monitor2DPlayingProjectId: StateFlow<String?> = _monitor2DPlayingProjectId.asStateFlow()
+
+    private val _monitor2DActiveSceneIndex = MutableStateFlow(0)
+    val monitor2DActiveSceneIndex: StateFlow<Int> = _monitor2DActiveSceneIndex.asStateFlow()
+
+    private val _monitor2DVoiceSpeaking = MutableStateFlow(false)
+    val monitor2DVoiceSpeaking: StateFlow<Boolean> = _monitor2DVoiceSpeaking.asStateFlow()
+
+    private var monitor2DPlaybackJob: kotlinx.coroutines.Job? = null
+
+    private val _monitorScreenBitmap = MutableStateFlow<Bitmap?>(null)
+    val monitorScreenBitmap: StateFlow<Bitmap?> = _monitorScreenBitmap.asStateFlow()
+
+    private val _monitorScreenSummary = MutableStateFlow("")
+    val monitorScreenSummary: StateFlow<String> = _monitorScreenSummary.asStateFlow()
+
     private val _isCheckingAiKey = MutableStateFlow(false)
     val isCheckingAiKey: StateFlow<Boolean> = _isCheckingAiKey.asStateFlow()
 
@@ -2284,8 +2323,550 @@ class PriyaViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun stopVoiceoverPlayback() {
+        monitor2DPlaybackJob?.cancel()
+        monitor2DPlaybackJob = null
+        _monitor2DPlayingProjectId.value = null
+        _monitor2DVoiceSpeaking.value = false
         graph.elevenLabsVoiceService.stop()
         graph.speechAnnouncer.stop()
+    }
+
+    // ==================== Live Screen Monitor + 2D Explainer + ElevenLabs Voice Clone ====================
+
+    fun captureLiveScreenContext() {
+        val accText = PriyaAccessibilityService.instance?.readScreenSummary(maxItems = 55).orEmpty()
+        val liveBmp = com.example.remote.ScreenShareForegroundService.decodeLatestScreenBitmap()
+        if (accText.isNotBlank()) {
+            _monitorScreenSummary.value = accText
+        }
+        if (liveBmp != null) {
+            _monitorScreenBitmap.value = liveBmp
+        }
+        _statusBanner.value = when {
+            liveBmp != null && accText.isNotBlank() -> "লাইভ স্ক্রিন ফ্রেম ও টেক্সট ক্যাপচার হয়েছে ✅"
+            liveBmp != null -> "লাইভ স্ক্রিন ফ্রেম ক্যাপচার হয়েছে ✅"
+            accText.isNotBlank() -> "বর্তমান স্ক্রিনের টেক্সট পড়া হয়েছে ✅"
+            else -> "স্ক্রিন পড়ার জন্য লাইভ স্ক্রিন ক্যাপচার বা স্ক্রিনশট বেছে নিন অথবা Accessibility চালু করুন।"
+        }
+    }
+
+    fun applyPendingOverlayScreenText(summary: String) {
+        if (summary.isNotBlank()) {
+            _monitorScreenSummary.value = summary
+        }
+        com.example.remote.ScreenShareForegroundService.decodeLatestScreenBitmap()?.let {
+            _monitorScreenBitmap.value = it
+        }
+    }
+
+    fun setMonitorScreenBitmapFromUri(uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val bmp = decodeUriBitmap(uri)
+            if (bmp != null) {
+                _monitorScreenBitmap.value = bmp
+                _statusBanner.value = "স্ক্রিনশট লোড হয়েছে — এখন AI-কে জিজ্ঞাসা করুন ✨"
+            } else {
+                _statusBanner.value = "ছবি পড়া যায়নি।"
+            }
+        }
+    }
+
+    fun clearMonitorScreenContext() {
+        _monitorScreenBitmap.value = null
+        _monitorScreenSummary.value = ""
+    }
+
+    fun selectMonitor2DProject(projectId: String) {
+        if (_monitor2DPlayingProjectId.value != null && _monitor2DPlayingProjectId.value != projectId) {
+            stopVoiceoverPlayback()
+        }
+        _activeMonitor2DProjectId.value = projectId
+        _monitor2DActiveSceneIndex.value = 0
+    }
+
+    fun deleteMonitor2DProject(projectId: String) {
+        viewModelScope.launch {
+            if (_monitor2DPlayingProjectId.value == projectId) {
+                stopVoiceoverPlayback()
+            }
+            graph.settingsRepository.deleteLiveMonitor2DProject(projectId)
+            if (_activeMonitor2DProjectId.value == projectId) {
+                _activeMonitor2DProjectId.value = null
+            }
+            _statusBanner.value = "2D এক্সপ্লেইনার প্রজেক্ট মুছে ফেলা হয়েছে।"
+        }
+    }
+
+    fun generateLiveMonitor2DExplainer(
+        question: String,
+        webUrl: String,
+        includeScreenContext: Boolean,
+        autoPlayWithVoiceAndMp4: Boolean = true
+    ) {
+        if (_isGeneratingMonitor2D.value) return
+        val screenText = if (includeScreenContext) _monitorScreenSummary.value else ""
+        val screenBmp = if (includeScreenContext) _monitorScreenBitmap.value else null
+
+        val currentSettings = settings.value
+        val activeVoiceName = if (currentSettings.elevenLabsEnabled && currentSettings.elevenLabsApiKey.isNotBlank()) {
+            _elevenLabsVoices.value.firstOrNull { it.voiceId == currentSettings.elevenLabsVoiceId }?.name
+                ?.let { "ElevenLabs: $it" } ?: "ElevenLabs ভয়েস"
+        } else {
+            "প্রিয়া বাংলা ভয়েস"
+        }
+
+        stopVoiceoverPlayback()
+        _isGeneratingMonitor2D.value = true
+        _monitor2DStatusBn.value = "লাইভ ইন্টারনেট ও স্ক্রিন বিশ্লেষণ শুরু হয়েছে..."
+        viewModelScope.launch {
+            try {
+                val res = graph.liveScreen2DMonitorEngine.generateExplainer(
+                    question = question,
+                    webUrl = webUrl,
+                    screenSummary = screenText,
+                    screenBitmap = screenBmp,
+                    voiceLabelBn = activeVoiceName,
+                    onPhaseUpdate = { phase -> _monitor2DStatusBn.value = phase }
+                )
+                val initialProject = res.getOrElse { err ->
+                    val msg = err.localizedMessage ?: "লাইভ মনিটর ব্যাখ্যা তৈরি করা যায়নি।"
+                    _monitor2DStatusBn.value = msg
+                    _statusBanner.value = msg
+                    return@launch
+                }
+
+                graph.settingsRepository.upsertLiveMonitor2DProject(initialProject)
+                _activeMonitor2DProjectId.value = initialProject.id
+                _monitor2DActiveSceneIndex.value = 0
+
+                // Automatically synthesize ElevenLabs (or TTS fallback) audio per scene
+                val voicedProject = synthesizeVoiceClipsForMonitor2DProject(initialProject)
+                graph.settingsRepository.upsertLiveMonitor2DProject(voicedProject)
+
+                _statusBanner.value = "ভয়েস ও 2D অ্যানিমেশন প্রস্তুত — এখনই প্লে হচ্ছে 🎬"
+                if (autoPlayWithVoiceAndMp4 && voicedProject.scenes.isNotEmpty()) {
+                    startMonitor2DSynchronizedPlayback(
+                        projectId = voicedProject.id,
+                        startIndex = 0,
+                        isMuted = false
+                    )
+                    // Concurrently prepare real MP4 WITH audio in background so playback + save work seamlessly
+                    launch {
+                        exportMonitor2DToMp4Internal(voicedProject.id)
+                    }
+                } else {
+                    _monitor2DStatusBn.value = "${voicedProject.scenes.size}টি 2D ধাপ ও ভয়েস প্রস্তুত ✅"
+                }
+            } finally {
+                _isGeneratingMonitor2D.value = false
+            }
+        }
+    }
+
+    fun refineLiveMonitor2DExplainer(projectId: String, feedbackNote: String) {
+        if (_isGeneratingMonitor2D.value) return
+        stopVoiceoverPlayback()
+        _isGeneratingMonitor2D.value = true
+        _monitor2DStatusBn.value = "AI ডিরেক্টর 2D সিন আপডেট করছে..."
+        viewModelScope.launch {
+            try {
+                val existing = graph.settingsRepository.getCurrentLiveMonitor2DProjects()
+                    .firstOrNull { it.id == projectId } ?: return@launch
+                val res = graph.liveScreen2DMonitorEngine.refineExplainer(
+                    project = existing,
+                    feedbackNote = feedbackNote,
+                    onPhaseUpdate = { phase -> _monitor2DStatusBn.value = phase }
+                )
+                val updated = res.getOrElse { err ->
+                    val msg = err.localizedMessage ?: "সংশোধন করা যায়নি।"
+                    _monitor2DStatusBn.value = msg
+                    _statusBanner.value = msg
+                    return@launch
+                }
+                graph.settingsRepository.upsertLiveMonitor2DProject(updated)
+                val voiced = synthesizeVoiceClipsForMonitor2DProject(updated)
+                graph.settingsRepository.upsertLiveMonitor2DProject(voiced)
+
+                _statusBanner.value = "নতুন 2D দৃশ্য ও ভয়েস আপডেট হয়েছে — প্লে হচ্ছে ✨"
+                startMonitor2DSynchronizedPlayback(projectId = voiced.id, startIndex = 0, isMuted = false)
+                launch {
+                    exportMonitor2DToMp4Internal(voiced.id)
+                }
+            } finally {
+                _isGeneratingMonitor2D.value = false
+            }
+        }
+    }
+
+    private suspend fun synthesizeVoiceClipsForMonitor2DProject(
+        project: com.example.data.Monitor2DExplainerProject
+    ): com.example.data.Monitor2DExplainerProject {
+        val currentSettings = settings.value
+        val elKey = currentSettings.elevenLabsApiKey.trim()
+        val useElevenLabs = currentSettings.elevenLabsEnabled && elKey.isNotEmpty()
+        val chosenVoiceId = if (useElevenLabs) {
+            val voices = ensureElevenLabsVoicesLoaded()
+            currentSettings.elevenLabsVoiceId.takeIf { it.isNotBlank() }
+                ?: voices.firstOrNull()?.voiceId
+                ?: ""
+        } else ""
+        val chosenVoiceName = if (useElevenLabs && chosenVoiceId.isNotBlank()) {
+            _elevenLabsVoices.value.firstOrNull { it.voiceId == chosenVoiceId }?.name
+                ?.let { "ElevenLabs: $it" } ?: "ElevenLabs ভয়েস"
+        } else {
+            "প্রিয়া বাংলা ভয়েস"
+        }
+
+        val fallbackDir = File(appContext.cacheDir, "monitor2d_tts").apply { mkdirs() }
+        var usedElevenLabsAtLeastOnce = false
+        var elevenLabsWarning: String? = null
+
+        val enrichedScenes = project.scenes.mapIndexed { idx, sc ->
+            val existingFile = sc.audioPath.takeIf { it.isNotBlank() }?.let { File(it) }
+                ?.takeIf { it.exists() && it.length() > 256L }
+            if (existingFile != null && sc.audioDurationMs > 300L) {
+                return@mapIndexed sc
+            }
+
+            _monitor2DStatusBn.value = if (useElevenLabs && chosenVoiceId.isNotBlank()) {
+                "ElevenLabs নিজেই ভয়েস তৈরি করছে (ধাপ ${idx + 1}/${project.scenes.size})..."
+            } else {
+                "2D ভয়েসওভার তৈরি হচ্ছে (ধাপ ${idx + 1}/${project.scenes.size})..."
+            }
+
+            var audioFile: File? = null
+            var voiceLabel = ""
+
+            if (useElevenLabs && chosenVoiceId.isNotBlank()) {
+                val elRes = graph.elevenLabsVoiceService.synthesizeToFile(
+                    rawApiKey = elKey,
+                    voiceId = chosenVoiceId,
+                    text = sc.narrationBn,
+                    modelId = currentSettings.elevenLabsModelId
+                )
+                elRes.onSuccess { file ->
+                    audioFile = file
+                    voiceLabel = "ElevenLabs"
+                    usedElevenLabsAtLeastOnce = true
+                }.onFailure { err ->
+                    elevenLabsWarning = err.localizedMessage
+                }
+            }
+
+            if (audioFile == null) {
+                val wavFile = File(fallbackDir, "tts_${project.id}_${sc.stepNumber}_$idx.wav")
+                val ok = graph.speechAnnouncer.synthesizeToFileSuspending(sc.narrationBn, wavFile)
+                if (ok) {
+                    audioFile = wavFile
+                    voiceLabel = "প্রিয়া TTS"
+                }
+            }
+
+            val durMs = audioFile?.let {
+                graph.elevenLabsVoiceService.probeAudioDurationMs(it, sc.narrationBn)
+            } ?: (sc.narrationBn.trim().length * 78L).coerceIn(2_500L, 12_000L)
+
+            sc.copy(
+                audioPath = audioFile?.absolutePath.orEmpty(),
+                audioDurationMs = durMs,
+                voiceSourceLabel = voiceLabel.ifBlank { if (useElevenLabs) "ElevenLabs" else "প্রিয়া TTS" }
+            )
+        }
+
+        if (elevenLabsWarning != null && !usedElevenLabsAtLeastOnce) {
+            _elevenLabsErrorBn.value = elevenLabsWarning.orEmpty()
+        }
+
+        return project.copy(
+            scenes = enrichedScenes,
+            usedVoiceLabelBn = if (usedElevenLabsAtLeastOnce) chosenVoiceName else "প্রিয়া বাংলা TTS",
+            updatedAtMillis = System.currentTimeMillis()
+        )
+    }
+
+    fun startMonitor2DSynchronizedPlayback(
+        projectId: String,
+        startIndex: Int = 0,
+        isMuted: Boolean = false
+    ) {
+        monitor2DPlaybackJob?.cancel()
+        graph.elevenLabsVoiceService.stop()
+        graph.speechAnnouncer.stop()
+
+        monitor2DPlaybackJob = viewModelScope.launch {
+            val project = graph.settingsRepository.getCurrentLiveMonitor2DProjects()
+                .firstOrNull { it.id == projectId } ?: return@launch
+            if (project.scenes.isEmpty()) return@launch
+
+            _monitor2DPlayingProjectId.value = projectId
+            val safeStart = startIndex.coerceIn(0, project.scenes.lastIndex)
+
+            try {
+                val currentSettings = settings.value
+                val elKey = currentSettings.elevenLabsApiKey.trim()
+                val chosenVoiceId = if (currentSettings.elevenLabsEnabled && elKey.isNotEmpty()) {
+                    val voices = ensureElevenLabsVoicesLoaded()
+                    currentSettings.elevenLabsVoiceId.takeIf { id -> voices.any { it.voiceId == id } }
+                        ?: voices.firstOrNull()?.voiceId
+                        ?: ""
+                } else ""
+
+                for (idx in safeStart until project.scenes.size) {
+                    val sc = project.scenes[idx]
+                    _monitor2DActiveSceneIndex.value = idx
+                    _monitor2DVoiceSpeaking.value = !isMuted
+
+                    val durFallback = sc.audioDurationMs.takeIf { it > 400L }
+                        ?: (sc.narrationBn.trim().length * 78L).coerceIn(2_500L, 12_000L)
+
+                    if (isMuted) {
+                        _monitor2DStatusBn.value = "মিউট মোডে 2D চলছে (ধাপ ${idx + 1}/${project.scenes.size})"
+                        kotlinx.coroutines.delay(durFallback)
+                    } else {
+                        val existingFile = sc.audioPath.takeIf { it.isNotBlank() }?.let { File(it) }
+                            ?.takeIf { it.exists() && it.length() > 128L }
+
+                        _monitor2DStatusBn.value = if (sc.voiceSourceLabel.isNotBlank()) {
+                            "${sc.voiceSourceLabel} কথা বলছে (ধাপ ${idx + 1}/${project.scenes.size})"
+                        } else {
+                            "ভয়েস ও 2D ব্যাখ্যা চলছে (ধাপ ${idx + 1}/${project.scenes.size})"
+                        }
+
+                        if (existingFile != null) {
+                            graph.elevenLabsVoiceService.playAudioFileSuspending(existingFile)
+                        } else if (chosenVoiceId.isNotBlank() && elKey.isNotBlank()) {
+                            val res = graph.elevenLabsVoiceService.synthesizeAndPlay(
+                                apiKey = elKey,
+                                voiceId = chosenVoiceId,
+                                text = sc.narrationBn,
+                                modelId = currentSettings.elevenLabsModelId
+                            )
+                            if (res.isFailure) {
+                                _elevenLabsErrorBn.value = res.exceptionOrNull()?.localizedMessage.orEmpty()
+                                graph.speechAnnouncer.speak(sc.narrationBn, flushCurrent = true)
+                                kotlinx.coroutines.delay(durFallback)
+                            }
+                        } else {
+                            graph.speechAnnouncer.speak(sc.narrationBn, flushCurrent = true)
+                            kotlinx.coroutines.delay(durFallback)
+                        }
+                    }
+                }
+                // Speech ended on the last scene -> video playback ends cleanly ("কথা বলা শেষ, ভিডিওটাও শেষ")
+                _monitor2DStatusBn.value = "ভয়েস বলা ও 2D ভিডিও সম্পন্ন হয়েছে ✅"
+            } finally {
+                _monitor2DVoiceSpeaking.value = false
+                if (_monitor2DPlayingProjectId.value == projectId) {
+                    _monitor2DPlayingProjectId.value = null
+                }
+            }
+        }
+    }
+
+    fun selectMonitor2DSceneStep(projectId: String, index: Int, autoPlayIfActive: Boolean = false) {
+        _monitor2DActiveSceneIndex.value = index.coerceAtLeast(0)
+        if (_monitor2DPlayingProjectId.value == projectId || autoPlayIfActive) {
+            startMonitor2DSynchronizedPlayback(projectId = projectId, startIndex = index, isMuted = false)
+        }
+    }
+
+    fun speakMonitor2DText(text: String) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return
+        val currentSettings = settings.value
+        val elKey = currentSettings.elevenLabsApiKey.trim()
+        if (currentSettings.elevenLabsEnabled && elKey.isNotEmpty()) {
+            viewModelScope.launch {
+                val voices = ensureElevenLabsVoicesLoaded()
+                val chosenVoiceId = currentSettings.elevenLabsVoiceId.takeIf { it.isNotBlank() }
+                    ?: voices.firstOrNull()?.voiceId
+                    ?: ""
+                if (chosenVoiceId.isBlank()) {
+                    graph.speechAnnouncer.speak(clean, flushCurrent = true)
+                    return@launch
+                }
+                graph.speechAnnouncer.stop()
+                _monitor2DVoiceSpeaking.value = true
+                try {
+                    val res = graph.elevenLabsVoiceService.synthesizeAndPlay(
+                        apiKey = elKey,
+                        voiceId = chosenVoiceId,
+                        text = clean,
+                        modelId = currentSettings.elevenLabsModelId
+                    )
+                    res.onFailure { err ->
+                        _elevenLabsErrorBn.value = err.localizedMessage ?: "ElevenLabs ভয়েস ত্রুটি"
+                        graph.speechAnnouncer.speak(clean, flushCurrent = true)
+                    }
+                } finally {
+                    _monitor2DVoiceSpeaking.value = false
+                }
+            }
+        } else {
+            graph.elevenLabsVoiceService.stop()
+            graph.speechAnnouncer.speak(clean, flushCurrent = true)
+        }
+    }
+
+    fun playAllMonitor2DScenes(projectId: String) {
+        startMonitor2DSynchronizedPlayback(projectId = projectId, startIndex = 0, isMuted = false)
+    }
+
+    fun exportMonitor2DToMp4(projectId: String) {
+        if (_isExportingMonitor2DMp4.value) return
+        viewModelScope.launch {
+            exportMonitor2DToMp4Internal(projectId)
+        }
+    }
+
+    private suspend fun exportMonitor2DToMp4Internal(projectId: String) {
+        if (_isExportingMonitor2DMp4.value) return
+        var project = graph.settingsRepository.getCurrentLiveMonitor2DProjects()
+            .firstOrNull { it.id == projectId } ?: return
+        _isExportingMonitor2DMp4.value = true
+        _monitor2DExportProgress.value = 0f
+        try {
+            // Ensure every scene has real voice audio (ElevenLabs or TTS fallback) before muxing MP4
+            val needsAudio = project.scenes.any { it.audioPath.isBlank() || !File(it.audioPath).exists() }
+            if (needsAudio) {
+                project = synthesizeVoiceClipsForMonitor2DProject(project)
+                graph.settingsRepository.upsertLiveMonitor2DProject(project)
+            }
+            val res = com.example.ai.LiveScreen2DRenderer.exportExplainerMp4(
+                context = appContext,
+                project = project,
+                onProgress = { p -> _monitor2DExportProgress.value = p }
+            )
+            res.onSuccess { file ->
+                val latest = graph.settingsRepository.getCurrentLiveMonitor2DProjects()
+                    .firstOrNull { it.id == projectId } ?: project
+                graph.settingsRepository.upsertLiveMonitor2DProject(
+                    latest.copy(
+                        scenes = project.scenes,
+                        usedVoiceLabelBn = project.usedVoiceLabelBn,
+                        exportedVideoPath = file.absolutePath,
+                        updatedAtMillis = System.currentTimeMillis()
+                    )
+                )
+                _statusBanner.value = "ভয়েস সহ 2D MP4 ভিডিও প্রস্তুত! প্লে করে দেখুন 🎬"
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "2D MP4 রেন্ডার করা যায়নি।"
+            }
+        } finally {
+            _isExportingMonitor2DMp4.value = false
+        }
+    }
+
+    fun saveMonitor2DMp4ToGallery(projectId: String) {
+        viewModelScope.launch {
+            val project = graph.settingsRepository.getCurrentLiveMonitor2DProjects()
+                .firstOrNull { it.id == projectId } ?: return@launch
+            val path = project.exportedVideoPath
+            if (path.isBlank() || !File(path).exists()) {
+                _statusBanner.value = "আগে 2D MP4 ভিডিও তৈরি করুন।"
+                return@launch
+            }
+            val res = com.example.ai.VideoStudioSceneRenderer.saveMp4ToGallery(
+                context = appContext,
+                file = File(path),
+                title = project.question.take(32).ifBlank { "Priya2DExplainer" }
+            )
+            res.onSuccess {
+                _statusBanner.value = "2D ভিডিও ফোনের গ্যালারিতে সেভ হয়েছে ✅"
+            }.onFailure { err ->
+                _statusBanner.value = err.localizedMessage ?: "গ্যালারিতে সেভ করা যায়নি।"
+            }
+        }
+    }
+
+    fun shareMonitor2DMp4(projectId: String) {
+        viewModelScope.launch {
+            val project = graph.settingsRepository.getCurrentLiveMonitor2DProjects()
+                .firstOrNull { it.id == projectId } ?: return@launch
+            val path = project.exportedVideoPath
+            if (path.isBlank() || !File(path).exists()) {
+                _statusBanner.value = "আগে 2D MP4 ভিডিও তৈরি করুন।"
+                return@launch
+            }
+            com.example.ai.VideoStudioSceneRenderer.shareMp4(
+                context = appContext,
+                file = File(path),
+                title = project.question.take(50)
+            )
+        }
+    }
+
+    fun cloneElevenLabsVoiceFromFile(voiceName: String, audioFile: File) {
+        val key = settings.value.elevenLabsApiKey.trim()
+        if (key.isEmpty()) {
+            _elevenLabsErrorBn.value = "ভয়েস ক্লোন করতে আগে ElevenLabs API কী সংযুক্ত করুন।"
+            _statusBanner.value = "আগে ElevenLabs API কী সংযুক্ত করুন।"
+            return
+        }
+        if (_isCloningElevenLabsVoice.value) return
+        _isCloningElevenLabsVoice.value = true
+        _elevenLabsErrorBn.value = ""
+        _elevenLabsStatusBn.value = "ElevenLabs-এ '$voiceName' ভয়েস ক্লোন হচ্ছে..."
+        viewModelScope.launch {
+            try {
+                val res = graph.elevenLabsVoiceService.cloneVoiceFromAudio(
+                    rawApiKey = key,
+                    voiceName = voiceName,
+                    audioFile = audioFile
+                )
+                res.onSuccess { cloned ->
+                    graph.settingsRepository.saveElevenLabsConfig(
+                        apiKey = key,
+                        voiceId = cloned.voiceId,
+                        enabled = true,
+                        modelId = settings.value.elevenLabsModelId
+                    )
+                    // Refresh voices list so the new cloned voice appears right away
+                    graph.elevenLabsVoiceService.fetchVoices(key).onSuccess { list ->
+                        _elevenLabsVoices.value = list
+                    }.onFailure {
+                        _elevenLabsVoices.value = listOf(cloned) + _elevenLabsVoices.value
+                    }
+                    _elevenLabsStatusBn.value = "ভয়েস ক্লোন সফল: ${cloned.name} ✅"
+                    _statusBanner.value = "নতুন ভয়েস '${cloned.name}' ক্লোন ও সেট হয়েছে 🎙️"
+                }.onFailure { err ->
+                    val msg = err.localizedMessage ?: "ভয়েস ক্লোন করা যায়নি।"
+                    _elevenLabsErrorBn.value = msg
+                    _elevenLabsStatusBn.value = ""
+                    _statusBanner.value = msg
+                }
+            } finally {
+                _isCloningElevenLabsVoice.value = false
+            }
+        }
+    }
+
+    fun cloneElevenLabsVoiceFromUri(voiceName: String, uri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val outDir = File(appContext.cacheDir, "voice_clone").apply { mkdirs() }
+            val mime = appContext.contentResolver.getType(uri).orEmpty().lowercase()
+            val ext = when {
+                "mpeg" in mime || "mp3" in mime -> "mp3"
+                "wav" in mime -> "wav"
+                "ogg" in mime -> "ogg"
+                "webm" in mime -> "webm"
+                else -> "m4a"
+            }
+            val tmpFile = File(outDir, "sample_${System.currentTimeMillis()}.$ext")
+            val copied = runCatching {
+                appContext.contentResolver.openInputStream(uri)?.use { input ->
+                    tmpFile.outputStream().use { out -> input.copyTo(out) }
+                }
+                tmpFile.exists() && tmpFile.length() > 1024L
+            }.getOrDefault(false)
+            if (!copied) {
+                tmpFile.delete()
+                _elevenLabsErrorBn.value = "অডিও ফাইল পড়া যায়নি।"
+                _statusBanner.value = "অডিও ফাইল পড়া যায়নি।"
+                return@launch
+            }
+            cloneElevenLabsVoiceFromFile(voiceName, tmpFile)
+        }
     }
 
     private fun decodeUriBitmap(uri: Uri): Bitmap? {

@@ -100,7 +100,9 @@ import com.example.ui.theme.PriyaTeal
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 
+import com.example.ui.screens.hub.LiveMonitor2DBinding
 import com.example.ui.screens.hub.smartHubVideoStudioSection
+import com.example.ui.screens.hub.smartHubLiveMonitorSection
 import com.example.data.VideoCrewPhase
 import com.example.data.VideoCrewRole
 import com.example.data.VideoPlatform
@@ -108,6 +110,7 @@ import com.example.data.VideoStudioCharacterVoice
 import com.example.data.VideoStudioProject
 
 enum class HubSection(val labelBn: String, val tag: String) {
+    LIVE_MONITOR_2D("লাইভ মনিটর ও 2D", "hub_sec_live_monitor_2d"),
     VIDEO_STUDIO("AI ভিডিও স্টুডিও", "hub_sec_video_studio"),
     AVATAR_STUDIO("পোশাক ও হোম স্টুডিও", "hub_sec_avatar"),
     AI_API_VAULT("AI API ভল্ট", "hub_sec_api_vault"),
@@ -316,6 +319,7 @@ fun SmartHubScreen(
     onDisconnectElevenLabs: () -> Unit = {},
     onPreviewElevenLabsVoice: (String) -> Unit = {},
     onGenerateElevenLabsSfx: (String, Float) -> Unit = { _, _ -> },
+    liveMonitor2D: LiveMonitor2DBinding = LiveMonitor2DBinding(),
     modifier: Modifier = Modifier
 ) {
     var activeSection by remember { mutableStateOf(requestedSection ?: HubSection.AVATAR_STUDIO) }
@@ -644,6 +648,25 @@ fun SmartHubScreen(
                 refVideoErrorBn = refVideoErrorBn,
                 onAnalyzeReferenceLink = onAnalyzeReferenceLink,
                 onClearPendingRefAnalysis = onClearPendingRefAnalysis
+            )
+
+            HubSection.LIVE_MONITOR_2D -> smartHubLiveMonitorSection(
+                settings = settings,
+                permissions = permissions,
+                floatingOrbVisible = floatingOrbVisible,
+                isScreenSharingLocally = isScreenSharingLocally,
+                binding = liveMonitor2D,
+                elevenLabsVoices = elevenLabsVoices,
+                elevenLabsStatusBn = elevenLabsStatusBn,
+                elevenLabsErrorBn = elevenLabsErrorBn,
+                onToggleFloatingOrb = onToggleFloatingOrb,
+                onOpenOverlaySettings = onOpenOverlaySettings,
+                onStartLocalScreenShare = onStartLocalScreenShare,
+                onStopLocalScreenShare = onStopLocalScreenShare,
+                onStopAudio = onStopVoiceoverPlayback,
+                onToggleElevenLabsEnabled = onToggleElevenLabsEnabled,
+                onSelectElevenLabsVoice = onSelectElevenLabsVoice,
+                onOpenVideoStudioElevenLabs = { activeSection = HubSection.VIDEO_STUDIO }
             )
         }
     }

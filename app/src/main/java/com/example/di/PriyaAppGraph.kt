@@ -71,6 +71,11 @@ class PriyaAppGraph private constructor(context: Context) {
         universalAiKeyManager = universalAiKeyManager
     )
     val elevenLabsVoiceService = com.example.ai.ElevenLabsVoiceService(appContext)
+    val liveScreen2DMonitorEngine = com.example.ai.LiveScreen2DMonitorEngine(
+        context = appContext,
+        settingsRepository = settingsRepository,
+        universalAiKeyManager = universalAiKeyManager
+    )
 
     val toolRegistry = AssistantToolRegistry(
         context = appContext,

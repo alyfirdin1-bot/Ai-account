@@ -99,6 +99,7 @@ class AssistantSettingsRepository(private val context: Context) {
         val ELEVENLABS_VOICE_ID = stringPreferencesKey("elevenlabs_voice_id")
         val ELEVENLABS_ENABLED = booleanPreferencesKey("elevenlabs_enabled")
         val ELEVENLABS_MODEL_ID = stringPreferencesKey("elevenlabs_model_id")
+        val LIVE_MONITOR_2D_PROJECTS_JSON = stringPreferencesKey("live_monitor_2d_projects_json")
     }
 
     val settingsFlow: Flow<AssistantSettings> = context.assistantDataStore.data.map { prefs ->
@@ -1653,6 +1654,133 @@ class AssistantSettingsRepository(private val context: Context) {
                 put("referenceRoleBriefs", JSONObject().apply {
                     p.referenceRoleBriefs.forEach { (k, v) -> put(k, v.take(300)) }
                 })
+                put("createdAtMillis", p.createdAtMillis)
+                put("updatedAtMillis", p.updatedAtMillis)
+            })
+        }
+        return arr.toString()
+    }
+
+    // ==================== Live Screen Monitor & 2D Explainer Storage ====================
+
+    val liveMonitor2DProjectsFlow: Flow<List<Monitor2DExplainerProject>> = context.assistantDataStore.data.map { prefs ->
+        parseLiveMonitor2DProjects(prefs[Keys.LIVE_MONITOR_2D_PROJECTS_JSON])
+    }
+
+    suspend fun getCurrentLiveMonitor2DProjects(): List<Monitor2DExplainerProject> =
+        liveMonitor2DProjectsFlow.first()
+
+    suspend fun upsertLiveMonitor2DProject(project: Monitor2DExplainerProject) {
+        context.assistantDataStore.edit { prefs ->
+            val current = parseLiveMonitor2DProjects(prefs[Keys.LIVE_MONITOR_2D_PROJECTS_JSON]).toMutableList()
+            val idx = current.indexOfFirst { it.id == project.id }
+            val updated = project.copy(updatedAtMillis = System.currentTimeMillis())
+            if (idx >= 0) {
+                current[idx] = updated
+            } else {
+                current.add(0, updated)
+            }
+            prefs[Keys.LIVE_MONITOR_2D_PROJECTS_JSON] = serializeLiveMonitor2DProjects(current.take(10))
+        }
+    }
+
+    suspend fun deleteLiveMonitor2DProject(projectId: String) {
+        context.assistantDataStore.edit { prefs ->
+            val filtered = parseLiveMonitor2DProjects(prefs[Keys.LIVE_MONITOR_2D_PROJECTS_JSON])
+                .filterNot { it.id == projectId }
+            prefs[Keys.LIVE_MONITOR_2D_PROJECTS_JSON] = serializeLiveMonitor2DProjects(filtered)
+        }
+    }
+
+    private fun parseLiveMonitor2DProjects(raw: String?): List<Monitor2DExplainerProject> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).map { i ->
+                val obj = arr.getJSONObject(i)
+                val sourcesArr = obj.optJSONArray("webSources")
+                val sources = if (sourcesArr != null) {
+                    (0 until sourcesArr.length()).mapNotNull { idx ->
+                        sourcesArr.optString(idx).takeIf { it.isNotBlank() }
+                    }
+                } else emptyList()
+
+                val scenesArr = obj.optJSONArray("scenes")
+                val scenes = if (scenesArr != null) {
+                    (0 until scenesArr.length()).mapNotNull { sIdx ->
+                        val sObj = scenesArr.optJSONObject(sIdx) ?: return@mapNotNull null
+                        val nodesArr = sObj.optJSONArray("nodeLabels")
+                        val nodes = if (nodesArr != null) {
+                            (0 until nodesArr.length()).mapNotNull { nIdx ->
+                                nodesArr.optString(nIdx).takeIf { it.isNotBlank() }
+                            }
+                        } else emptyList()
+                        Monitor2DScene(
+                            stepNumber = sObj.optInt("stepNumber", sIdx + 1),
+                            titleBn = sObj.optString("titleBn", "ধাপ ${sIdx + 1}"),
+                            narrationBn = sObj.optString("narrationBn", ""),
+                            diagramType = Monitor2DDiagramType.fromId(sObj.optString("diagramType", "PROCESS_FLOW")),
+                            characterMood = Monitor2DCharacterMood.fromId(sObj.optString("characterMood", "EXPLAIN")),
+                            nodeLabels = nodes,
+                            visualCueBn = sObj.optString("visualCueBn", ""),
+                            accentHex = sObj.optLong("accentHex", 0xFF2DD4BFL),
+                            audioPath = sObj.optString("audioPath", ""),
+                            audioDurationMs = sObj.optLong("audioDurationMs", 0L),
+                            voiceSourceLabel = sObj.optString("voiceSourceLabel", "")
+                        )
+                    }
+                } else emptyList()
+
+                Monitor2DExplainerProject(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
+                    question = obj.optString("question", ""),
+                    sourceUrl = obj.optString("sourceUrl", ""),
+                    screenSummarySnippet = obj.optString("screenSummarySnippet", ""),
+                    webAnswerSummaryBn = obj.optString("webAnswerSummaryBn", ""),
+                    webSources = sources,
+                    scenes = scenes,
+                    exportedVideoPath = obj.optString("exportedVideoPath", ""),
+                    usedVoiceLabelBn = obj.optString("usedVoiceLabelBn", ""),
+                    createdAtMillis = obj.optLong("createdAtMillis", System.currentTimeMillis()),
+                    updatedAtMillis = obj.optLong("updatedAtMillis", System.currentTimeMillis())
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun serializeLiveMonitor2DProjects(items: List<Monitor2DExplainerProject>): String {
+        val arr = JSONArray()
+        items.forEach { p ->
+            val srcArr = JSONArray()
+            p.webSources.forEach { srcArr.put(it) }
+            val scenesArr = JSONArray()
+            p.scenes.forEach { sc ->
+                val nodesArr = JSONArray()
+                sc.nodeLabels.forEach { nodesArr.put(it) }
+                scenesArr.put(JSONObject().apply {
+                    put("stepNumber", sc.stepNumber)
+                    put("titleBn", sc.titleBn.take(120))
+                    put("narrationBn", sc.narrationBn.take(600))
+                    put("diagramType", sc.diagramType.id)
+                    put("characterMood", sc.characterMood.id)
+                    put("nodeLabels", nodesArr)
+                    put("visualCueBn", sc.visualCueBn.take(180))
+                    put("accentHex", sc.accentHex)
+                    put("audioPath", sc.audioPath)
+                    put("audioDurationMs", sc.audioDurationMs)
+                    put("voiceSourceLabel", sc.voiceSourceLabel.take(64))
+                })
+            }
+            arr.put(JSONObject().apply {
+                put("id", p.id)
+                put("question", p.question.take(400))
+                put("sourceUrl", p.sourceUrl.take(400))
+                put("screenSummarySnippet", p.screenSummarySnippet.take(1200))
+                put("webAnswerSummaryBn", p.webAnswerSummaryBn.take(3500))
+                put("webSources", srcArr)
+                put("scenes", scenesArr)
+                put("exportedVideoPath", p.exportedVideoPath)
+                put("usedVoiceLabelBn", p.usedVoiceLabelBn.take(120))
                 put("createdAtMillis", p.createdAtMillis)
                 put("updatedAtMillis", p.updatedAtMillis)
             })

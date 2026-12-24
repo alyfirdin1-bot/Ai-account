@@ -206,9 +206,21 @@ fun PriyaAssistantApp(
     var requestedHubSection by remember { mutableStateOf<HubSection?>(null) }
     val snackbarHostState = remember { SnackbarHostState() }
 
+    val openLiveMonitorSignal by AppStateBus.openLiveMonitorSignal.collectAsStateWithLifecycle()
+
     LaunchedEffect(openAvatarStudioSignal) {
         if (openAvatarStudioSignal > 0) {
             requestedHubSection = HubSection.AVATAR_STUDIO
+            currentTab = PriyaTab.HUB
+        }
+    }
+
+    LaunchedEffect(openLiveMonitorSignal) {
+        if (openLiveMonitorSignal > 0) {
+            val pendingSummary = AppStateBus.pendingLiveMonitorScreenText.value
+            viewModel.applyPendingOverlayScreenText(pendingSummary)
+            AppStateBus.clearPendingLiveMonitorScreenText()
+            requestedHubSection = HubSection.LIVE_MONITOR_2D
             currentTab = PriyaTab.HUB
         }
     }
@@ -607,6 +619,11 @@ fun PriyaAssistantApp(
                             requestedHubSection = HubSection.AI_API_VAULT
                             currentTab = PriyaTab.HUB
                         },
+                        onOpenLiveMonitor2D = {
+                            viewModel.captureLiveScreenContext()
+                            requestedHubSection = HubSection.LIVE_MONITOR_2D
+                            currentTab = PriyaTab.HUB
+                        },
                         modifier = Modifier.weight(1f)
                     )
 
@@ -789,6 +806,7 @@ private fun SmartHubTabRoute(
     val isElevenLabsSfxBusy by viewModel.isElevenLabsSfxBusy.collectAsStateWithLifecycle()
     val elevenLabsStatusBn by viewModel.elevenLabsStatusBn.collectAsStateWithLifecycle()
     val elevenLabsErrorBn by viewModel.elevenLabsErrorBn.collectAsStateWithLifecycle()
+    val liveMonitor2D = com.example.ui.screens.hub.rememberLiveMonitor2DBinding(viewModel)
     val activeVideoProject = remember(videoStudioProjects, activeVideoProjectId) {
         videoStudioProjects.firstOrNull { it.id == activeVideoProjectId } ?: videoStudioProjects.firstOrNull()
     }
@@ -999,6 +1017,7 @@ private fun SmartHubTabRoute(
         onDisconnectElevenLabs = { viewModel.disconnectElevenLabs() },
         onPreviewElevenLabsVoice = { viewModel.previewElevenLabsVoice(it) },
         onGenerateElevenLabsSfx = { prompt, dur -> viewModel.generateElevenLabsSfx(prompt, dur) },
+        liveMonitor2D = liveMonitor2D,
         modifier = modifier
     )
 }

@@ -168,10 +168,12 @@ class ScreenShareForegroundService : Service() {
                 }
 
                 val baos = ByteArrayOutputStream()
-                croppedBitmap.compress(Bitmap.CompressFormat.JPEG, 42, baos)
+                croppedBitmap.compress(Bitmap.CompressFormat.JPEG, 48, baos)
                 croppedBitmap.recycle()
 
-                val base64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                val jpegBytes = baos.toByteArray()
+                _latestFrameJpeg.value = jpegBytes
+                val base64 = Base64.encodeToString(jpegBytes, Base64.NO_WRAP)
                 sync.pushScreenFrame(base64, aspectRatio)
             } catch (e: Exception) {
                 Log.w(TAG, "Frame encode/upload error", e)
@@ -194,6 +196,7 @@ class ScreenShareForegroundService : Service() {
 
     private fun stopCaptureAndService() {
         _isSharing.value = false
+        _latestFrameJpeg.value = null
         releaseCaptureResources()
         try {
             PriyaAppGraph.get(applicationContext).remoteControllerSync
@@ -280,6 +283,7 @@ class ScreenShareForegroundService : Service() {
 
     override fun onDestroy() {
         _isSharing.value = false
+        _latestFrameJpeg.value = null
         releaseCaptureResources()
         super.onDestroy()
     }
@@ -294,6 +298,17 @@ class ScreenShareForegroundService : Service() {
 
         private val _isSharing = MutableStateFlow(false)
         val isSharing: StateFlow<Boolean> = _isSharing.asStateFlow()
+
+        private val _latestFrameJpeg = MutableStateFlow<ByteArray?>(null)
+        val latestFrameJpeg: StateFlow<ByteArray?> = _latestFrameJpeg.asStateFlow()
+
+        fun decodeLatestScreenBitmap(): Bitmap? {
+            val bytes = _latestFrameJpeg.value ?: return null
+            if (bytes.isEmpty()) return null
+            return runCatching {
+                android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            }.getOrNull()
+        }
 
         fun start(context: Context, resultCode: Int, data: Intent) {
             val intent = Intent(context, ScreenShareForegroundService::class.java).apply {

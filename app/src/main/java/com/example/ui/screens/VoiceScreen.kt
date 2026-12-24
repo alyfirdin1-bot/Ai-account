@@ -163,6 +163,7 @@ fun VoiceScreen(
     onSelectCustomAiKey: (String) -> Unit = {},
     onActivateExternalPreset: (FreeTierExternalModelPreset) -> Boolean = { false },
     onOpenAiModelHub: () -> Unit = {},
+    onOpenLiveMonitor2D: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     var inputText by remember { mutableStateOf("") }
@@ -741,6 +742,30 @@ fun VoiceScreen(
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
                         .testTag("voice_open_avatar_studio_chip")
+                )
+                AssistChip(
+                    onClick = onOpenLiveMonitor2D,
+                    label = {
+                        Text(
+                            text = "লাইভ মনিটর + 2D",
+                            style = MaterialTheme.typography.labelMedium
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Filled.PlayCircleFilled,
+                            contentDescription = null,
+                            modifier = Modifier.size(15.dp),
+                            tint = PriyaAmber
+                        )
+                    },
+                    colors = AssistChipDefaults.assistChipColors(
+                        containerColor = MidnightCard,
+                        labelColor = PriyaAmber
+                    ),
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .testTag("voice_open_live_monitor_2d_chip")
                 )
                 quickCommands.forEachIndexed { idx, cmd ->
                     AssistChip(

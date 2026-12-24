@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.os.Build
 import android.util.Log
@@ -248,6 +249,28 @@ class ElevenLabsVoiceService(private val context: Context) {
         return Result.success(file)
     }
 
+    suspend fun playAudioFileSuspending(file: File) {
+        if (file.exists() && file.length() > 128L) {
+            playFileSuspending(file)
+        }
+    }
+
+    fun probeAudioDurationMs(file: File, fallbackText: String = ""): Long {
+        val estimated = (fallbackText.trim().length * 78L).coerceIn(2_400L, 14_000L)
+        if (!file.exists() || file.length() < 128L) return estimated
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(file.absolutePath)
+            val durStr = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+            val dur = durStr?.toLongOrNull() ?: 0L
+            if (dur > 300L) dur else estimated
+        } catch (_: Exception) {
+            estimated
+        } finally {
+            runCatching { mmr.release() }
+        }
+    }
+
     fun playAllSequential(
         scope: CoroutineScope,
         apiKey: String,
@@ -384,6 +407,119 @@ class ElevenLabsVoiceService(private val context: Context) {
         } catch (e: Exception) {
             Log.w(TAG, "generateSoundEffectAndPlay failed: ${e.javaClass.simpleName}")
             Result.failure(Exception("সাউন্ড ইফেক্ট তৈরি ব্যর্থ হয়েছে। ইন্টারনেট বা ক্রেডিট চেক করুন।"))
+        } finally {
+            conn?.disconnect()
+        }
+    }
+
+    /**
+     * Clones a real voice on ElevenLabs using Instant Voice Cloning (`POST /v1/voices/add`).
+     * Supports `.m4a`, `.mp3`, `.wav`, `.ogg`, `.webm` samples recorded from mic or picked via SAF.
+     */
+    suspend fun cloneVoiceFromAudio(
+        rawApiKey: String,
+        voiceName: String,
+        audioFile: File,
+        description: String = "Priya Live Screen Monitor Cloned Voice"
+    ): Result<ElevenLabsVoice> = withContext(Dispatchers.IO) {
+        val apiKey = rawApiKey.trim()
+        val cleanName = voiceName.trim().take(48)
+        if (apiKey.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("আগে ElevenLabs API কী সংযুক্ত করুন।"))
+        }
+        if (cleanName.isBlank()) {
+            return@withContext Result.failure(IllegalArgumentException("নতুন ক্লোন ভয়েসের একটি নাম লিখুন।"))
+        }
+        if (!audioFile.exists() || audioFile.length() < 1024L) {
+            return@withContext Result.failure(IllegalArgumentException("অডিও স্যাম্পল খালি বা খুবই ছোট (অন্তত ৫ সেকেন্ডের স্পষ্ট কণ্ঠ দিন)।"))
+        }
+        if (audioFile.length() > 10L * 1024L * 1024L) {
+            return@withContext Result.failure(IllegalArgumentException("অডিও ফাইল ১০ MB-এর বেশি হতে পারবে না।"))
+        }
+
+        val boundary = "----PriyaVoiceClone${System.currentTimeMillis()}"
+        val lineEnd = "\r\n"
+        val mime = when (audioFile.extension.lowercase()) {
+            "mp3" -> "audio/mpeg"
+            "wav" -> "audio/wav"
+            "ogg" -> "audio/ogg"
+            "webm" -> "audio/webm"
+            else -> "audio/mp4"
+        }
+
+        var conn: HttpURLConnection? = null
+        try {
+            conn = (URL("$ELEVENLABS_BASE_URL/voices/add").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                doOutput = true
+                connectTimeout = 20_000
+                readTimeout = 45_000
+                setRequestProperty("xi-api-key", apiKey)
+                setRequestProperty("Accept", "application/json")
+                setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
+            }
+
+            conn.outputStream.use { rawOut ->
+                fun writeTextPart(fieldName: String, value: String) {
+                    val part = buildString {
+                        append("--").append(boundary).append(lineEnd)
+                        append("Content-Disposition: form-data; name=\"").append(fieldName).append("\"").append(lineEnd)
+                        append("Content-Type: text/plain; charset=UTF-8").append(lineEnd).append(lineEnd)
+                        append(value).append(lineEnd)
+                    }
+                    rawOut.write(part.toByteArray(Charsets.UTF_8))
+                }
+
+                writeTextPart("name", cleanName)
+                writeTextPart("description", description.take(240))
+                writeTextPart("remove_background_noise", "true")
+
+                val fileHeader = buildString {
+                    append("--").append(boundary).append(lineEnd)
+                    append("Content-Disposition: form-data; name=\"files\"; filename=\"")
+                    append(audioFile.name.replace("\"", "_"))
+                    append("\"").append(lineEnd)
+                    append("Content-Type: ").append(mime).append(lineEnd).append(lineEnd)
+                }
+                rawOut.write(fileHeader.toByteArray(Charsets.UTF_8))
+                audioFile.inputStream().use { input ->
+                    input.copyTo(rawOut, bufferSize = 8192)
+                }
+                rawOut.write(lineEnd.toByteArray(Charsets.UTF_8))
+                rawOut.write("--$boundary--$lineEnd".toByteArray(Charsets.UTF_8))
+                rawOut.flush()
+            }
+
+            val code = conn.responseCode
+            val body = readBody(conn, isError = code !in 200..299)
+            if (code !in 200..299) {
+                val lower = body.lowercase()
+                if ("can_not_use_instant_voice_cloning" in lower || "voice_cloning" in lower || "subscription" in lower) {
+                    return@withContext Result.failure(
+                        Exception("আপনার বর্তমান ElevenLabs অ্যাকাউন্ট প্ল্যানে Instant Voice Cloning চালু নেই (Starter বা প্রো প্ল্যান লাগে)। তবে আপনার অ্যাকাউন্টের সব রেডি ভয়েস দিয়ে অটো ভয়েস তৈরি কাজ করবে।")
+                    )
+                }
+                return@withContext Result.failure(Exception(parseFriendlyError(code, body)))
+            }
+
+            val root = JSONObject(body)
+            val newVoiceId = root.optString("voice_id", "").trim()
+            if (newVoiceId.isEmpty()) {
+                return@withContext Result.failure(Exception("ভয়েস ক্লোন হয়েছে কিন্তু Voice ID পাওয়া যায়নি। রিফ্রেশ করে দেখুন।"))
+            }
+            Result.success(
+                ElevenLabsVoice(
+                    voiceId = newVoiceId,
+                    name = cleanName,
+                    category = "cloned",
+                    descriptorLabel = "ক্লোন করা কণ্ঠ"
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "cloneVoiceFromAudio failed: ${e.javaClass.simpleName}", e)
+            Result.failure(Exception("ভয়েস ক্লোন ব্যর্থ হয়েছে: ${e.localizedMessage ?: "নেটওয়ার্ক ত্রুটি"}"))
         } finally {
             conn?.disconnect()
         }

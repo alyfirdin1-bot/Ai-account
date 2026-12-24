@@ -91,6 +91,12 @@ object AppStateBus {
     private val _wakeWordEvents = MutableSharedFlow<String>(extraBufferCapacity = 4)
     val wakeWordEvents: SharedFlow<String> = _wakeWordEvents.asSharedFlow()
 
+    private val _openLiveMonitorSignal = MutableStateFlow(0)
+    val openLiveMonitorSignal: StateFlow<Int> = _openLiveMonitorSignal.asStateFlow()
+
+    private val _pendingLiveMonitorScreenText = MutableStateFlow("")
+    val pendingLiveMonitorScreenText: StateFlow<String> = _pendingLiveMonitorScreenText.asStateFlow()
+
     // Stores RemoteInput reply actions keyed by CapturedMessage.id
     private val replyActions = ConcurrentHashMap<String, Notification.Action>()
 
@@ -414,5 +420,14 @@ object AppStateBus {
 
     fun updateVoiceGateStatus(status: VoiceGateStatus) {
         _voiceGateStatus.value = status
+    }
+
+    fun triggerLiveMonitorFromOverlay(screenSummary: String) {
+        _pendingLiveMonitorScreenText.value = screenSummary
+        _openLiveMonitorSignal.update { it + 1 }
+    }
+
+    fun clearPendingLiveMonitorScreenText() {
+        _pendingLiveMonitorScreenText.value = ""
     }
 }

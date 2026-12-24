@@ -545,6 +545,9 @@ class PriyaLiveVoiceManager(
                             Log.w(TAG, "Gemini Live GoAway received")
                         }
                     }
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                        throw SecurityException("RECORD_AUDIO permission not granted")
+                    }
                     session.startAudioConversation(audioConfig)
                 }
 

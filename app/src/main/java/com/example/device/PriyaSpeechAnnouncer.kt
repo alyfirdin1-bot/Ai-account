@@ -10,8 +10,15 @@ import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import com.example.data.AppStateBus
 import com.example.data.LiveVoiceState
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 
 private const val TAG = "PriyaSpeech"
@@ -25,6 +32,7 @@ class PriyaSpeechAnnouncer(private val context: Context) {
 
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private val pendingQueue = ConcurrentLinkedQueue<Pair<String, Boolean>>()
+    private val fileSynthCallbacks = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
     private val lock = Any()
 
     @Volatile
@@ -101,6 +109,37 @@ class PriyaSpeechAnnouncer(private val context: Context) {
         abandonAudioFocus()
     }
 
+    suspend fun synthesizeToFileSuspending(text: String, outFile: File): Boolean = withContext(Dispatchers.IO) {
+        val clean = text.trim()
+        if (clean.isEmpty()) return@withContext false
+        ensureInitialized()
+        var waitMs = 0
+        while ((!isReady || tts == null) && waitMs < 4000) {
+            delay(100)
+            waitMs += 100
+        }
+        val engine = tts ?: return@withContext false
+        outFile.parentFile?.mkdirs()
+        if (outFile.exists()) outFile.delete()
+        val uid = "priya_file_${UUID.randomUUID()}"
+        val deferred = CompletableDeferred<Boolean>()
+        fileSynthCallbacks[uid] = deferred
+        try {
+            val status = engine.synthesizeToFile(clean.take(1500), null, outFile, uid)
+            if (status != TextToSpeech.SUCCESS) {
+                fileSynthCallbacks.remove(uid)
+                return@withContext false
+            }
+            val ok = withTimeoutOrNull(18_000L) { deferred.await() } ?: false
+            ok && outFile.exists() && outFile.length() > 256L
+        } catch (e: Exception) {
+            Log.w(TAG, "synthesizeToFileSuspending failed: ${e.message}")
+            false
+        } finally {
+            fileSynthCallbacks.remove(uid)
+        }
+    }
+
     private fun ensureInitialized() {
         if (isReady && tts != null) return
         synchronized(lock) {
@@ -150,22 +189,38 @@ class PriyaSpeechAnnouncer(private val context: Context) {
     private fun attachUtteranceListener(engine: TextToSpeech) {
         engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
+                if (utteranceId != null && fileSynthCallbacks.containsKey(utteranceId)) return
                 requestDuckAudioFocus()
                 AppStateBus.setTtsSpeaking(true)
             }
 
             override fun onDone(utteranceId: String?) {
+                val cb = utteranceId?.let { fileSynthCallbacks.remove(it) }
+                if (cb != null) {
+                    cb.complete(true)
+                    return
+                }
                 AppStateBus.setTtsSpeaking(false)
                 abandonAudioFocus()
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
+                val cb = utteranceId?.let { fileSynthCallbacks.remove(it) }
+                if (cb != null) {
+                    cb.complete(false)
+                    return
+                }
                 AppStateBus.setTtsSpeaking(false)
                 abandonAudioFocus()
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
+                val cb = utteranceId?.let { fileSynthCallbacks.remove(it) }
+                if (cb != null) {
+                    cb.complete(false)
+                    return
+                }
                 AppStateBus.setTtsSpeaking(false)
                 abandonAudioFocus()
             }

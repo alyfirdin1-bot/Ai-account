@@ -492,6 +492,12 @@ class FloatingOrbManager(
         )
 
         panel.addView(
+            createMenuPillButton("স্ক্রিন + 2D ব্যাখ্যা", "#0F766E") {
+                openLiveMonitor2DFromOverlay(null)
+            }
+        )
+
+        panel.addView(
             createMenuPillButton("লুকান", "#3F1D2B") {
                 scope.launch {
                     settingsRepository.setFloatingCharacterEnabled(false)
@@ -658,6 +664,12 @@ class FloatingOrbManager(
         )
 
         panel.addView(
+            createMenuPillButton("স্ক্রিন + 2D ব্যাখ্যা", "#0F766E") {
+                openLiveMonitor2DFromOverlay(preview)
+            }
+        )
+
+        panel.addView(
             createMenuPillButton("বাবল লুকান", "#3F1D2B") {
                 scope.launch {
                     settingsRepository.setFloatingOrbEnabled(false)
@@ -735,6 +747,25 @@ class FloatingOrbManager(
         AppStateBus.setLastVisionResult(summary)
         preview.text = summary
         speakText(summary.take(260))
+    }
+
+    private fun openLiveMonitor2DFromOverlay(preview: TextView?) {
+        val summary = PriyaAccessibilityService.instance?.readScreenSummary(maxItems = 50).orEmpty()
+        AppStateBus.triggerLiveMonitorFromOverlay(summary)
+        preview?.text = "লাইভ স্ক্রিন মনিটর ও 2D স্টুডিও খোলা হচ্ছে..."
+        isMenuExpanded = false
+        menuPanel?.visibility = View.GONE
+        isCharacterMenuExpanded = false
+        characterMenuPanel?.visibility = View.GONE
+        runCatching {
+            val intent = android.content.Intent(context, com.example.MainActivity::class.java).apply {
+                addFlags(
+                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                        android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+            }
+            context.startActivity(intent)
+        }
     }
 
     private fun initTts() {
