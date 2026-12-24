@@ -1144,6 +1144,29 @@ class PriyaLiveVoiceManager(
                         val collectedSources = LinkedHashMap<String, String>()
                         val overall = StringBuilder()
                         val searchContent = content("user") { text(effectiveText) }
+                        suspend fun runLiveWebFallback() {
+                            overall.clear()
+                            val report = LiveWebResearchService.research(effectiveText, maxSources = 5)
+                            val groundedPrompt = if (report.hasResults) {
+                                report.sources.forEach { src ->
+                                    val key = src.origin.ifBlank { src.title.take(28) }
+                                    if (key !in collectedSources) collectedSources[key] = src.url
+                                }
+                                "${report.toAiContextBlock()}\n\nব্যবহারকারীর প্রশ্ন: $effectiveText"
+                            } else {
+                                effectiveText
+                            }
+                            val plainModel = createLiveSearchModel(modelName, level, memories, latestSettings, useGoogleSearchTool = false)
+                            val chat = plainModel.startChat(history = historySnapshot)
+                            chat.sendMessageStream(content("user") { text(groundedPrompt) }).collect { chunk ->
+                                val delta = chunk.text
+                                if (!delta.isNullOrEmpty()) {
+                                    overall.append(delta)
+                                    AppStateBus.upsertStreamingPriyaMessage(streamEntryId, overall.toString())
+                                }
+                            }
+                        }
+
                         try {
                             val liveModel = createLiveSearchModel(modelName, level, memories, latestSettings, useGoogleSearchTool = true)
                             val chat = liveModel.startChat(history = historySnapshot)
@@ -1164,29 +1187,16 @@ class PriyaLiveVoiceManager(
                                     }
                                 }
                             }
+                        } catch (e: QuotaExceededException) {
+                            Log.w(TAG, "Model $modelName hit Search Grounding quota; falling back to LiveWebResearchService.")
+                            runLiveWebFallback()
                         } catch (e: ServerException) {
                             val msg = e.message.orEmpty().lowercase()
-                            if ("400" in msg || "google_search" in msg || "grounding" in msg || "tool" in msg) {
-                                Log.w(TAG, "Model $modelName rejected Tool.googleSearch(); falling back to LiveWebResearchService.")
-                                val report = LiveWebResearchService.research(effectiveText, maxSources = 5)
-                                val groundedPrompt = if (report.hasResults) {
-                                    report.sources.forEach { src ->
-                                        val key = src.origin.ifBlank { src.title.take(28) }
-                                        if (key !in collectedSources) collectedSources[key] = src.url
-                                    }
-                                    "${report.toAiContextBlock()}\n\nব্যবহারকারীর প্রশ্ন: $effectiveText"
-                                } else {
-                                    effectiveText
-                                }
-                                val plainModel = createLiveSearchModel(modelName, level, memories, latestSettings, useGoogleSearchTool = false)
-                                val chat = plainModel.startChat(history = historySnapshot)
-                                chat.sendMessageStream(content("user") { text(groundedPrompt) }).collect { chunk ->
-                                    val delta = chunk.text
-                                    if (!delta.isNullOrEmpty()) {
-                                        overall.append(delta)
-                                        AppStateBus.upsertStreamingPriyaMessage(streamEntryId, overall.toString())
-                                    }
-                                }
+                            val isToolOrSearchQuota = "400" in msg || "google_search" in msg || "grounding" in msg ||
+                                "tool" in msg || "429" in msg || "quota" in msg || "resource_exhausted" in msg || "rate limit" in msg
+                            if (isToolOrSearchQuota) {
+                                Log.w(TAG, "Model $modelName googleSearch failed ($msg); falling back to LiveWebResearchService.")
+                                runLiveWebFallback()
                             } else {
                                 throw e
                             }

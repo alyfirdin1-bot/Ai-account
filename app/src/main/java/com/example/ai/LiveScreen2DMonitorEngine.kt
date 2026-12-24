@@ -36,9 +36,6 @@ import java.util.UUID
 import kotlin.math.max
 
 private const val TAG = "LiveScreen2DEngine"
-private const val RESEARCH_TIMEOUT_MS = 25_000L
-private const val STORYBOARD_TIMEOUT_MS = 25_000L
-private const val FALLBACK_TIMEOUT_MS = 35_000L
 
 /**
  * Multimodal + Real-Time Internet AI Engine for the Live Screen Monitor & 2D Explainer Studio.
@@ -294,14 +291,28 @@ class LiveScreen2DMonitorEngine(
             return resp.text.orEmpty().trim().ifBlank { error("AI থেকে খালি তথ্য এসেছে।") }
         }
 
+        var searchGroundingBlockedByQuota = false
+
         suspend fun attempt(modelName: String, level: ThinkingLevel, timeoutMs: Long): String {
             return withTimeout(timeoutMs) {
+                val useSearchNow = !searchGroundingBlockedByQuota
                 try {
-                    invokeModel(modelName, level, withSearch = true)
+                    invokeModel(modelName, level, withSearch = useSearchNow)
+                } catch (e: QuotaExceededException) {
+                    if (useSearchNow) {
+                        searchGroundingBlockedByQuota = true
+                        Log.w(TAG, "$modelName hit quota with googleSearch; retrying with LiveWebResearchService context only.")
+                        invokeModel(modelName, level, withSearch = false)
+                    } else {
+                        throw e
+                    }
                 } catch (e: ServerException) {
                     val msg = e.message.orEmpty().lowercase()
-                    if ("400" in msg || "google_search" in msg || "grounding" in msg || "tool" in msg) {
-                        Log.w(TAG, "$modelName rejected googleSearch tool; retrying with web context only.")
+                    val isToolRejection = "400" in msg || "google_search" in msg || "grounding" in msg || "tool" in msg
+                    val isSearchQuota = useSearchNow && ("429" in msg || "quota" in msg || "resource_exhausted" in msg || "rate limit" in msg)
+                    if (useSearchNow && (isToolRejection || isSearchQuota)) {
+                        if (isSearchQuota) searchGroundingBlockedByQuota = true
+                        Log.w(TAG, "$modelName failed with googleSearch ($msg); retrying with web context only.")
                         invokeModel(modelName, level, withSearch = false)
                     } else {
                         throw e
@@ -311,15 +322,45 @@ class LiveScreen2DMonitorEngine(
         }
 
         val answerText = try {
-            attempt("gemini-4-hydrogen", ThinkingLevel.LOW, RESEARCH_TIMEOUT_MS)
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            attempt("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, FALLBACK_TIMEOUT_MS)
+            attempt("gemini-4-hydrogen", ThinkingLevel.LOW, 18_000L)
         } catch (e: CancellationException) {
-            throw e
+            if (e !is TimeoutCancellationException) throw e
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary gemini-4-hydrogen timed out; failing over to gemini-3.5-flash-lite")
+            try {
+                attempt("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, 20_000L)
+            } catch (e2: Exception) {
+                if (e2 is CancellationException && e2 !is TimeoutCancellationException) throw e2
+                if (e2 !is TimeoutCancellationException && !isTransientAiFailure(e2)) throw e2
+                currentCoroutineContext().ensureActive()
+                attempt("gemini-3.8-flash", ThinkingLevel.LOW, 20_000L)
+            }
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) throw e
-            attempt("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, FALLBACK_TIMEOUT_MS)
+            Log.w(TAG, "Primary gemini-4-hydrogen hit transient failure; failing over to gemini-3.5-flash-lite: ${e.message}")
+            try {
+                attempt("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, 20_000L)
+            } catch (e2: Exception) {
+                if (e2 is CancellationException && e2 !is TimeoutCancellationException) throw e2
+                if (e2 !is TimeoutCancellationException && !isTransientAiFailure(e2)) throw e2
+                currentCoroutineContext().ensureActive()
+                Log.w(TAG, "gemini-3.5-flash-lite hit transient failure; failing over to gemini-3.8-flash: ${e2.message}")
+                try {
+                    attempt("gemini-3.8-flash", ThinkingLevel.LOW, 20_000L)
+                } catch (e3: Exception) {
+                    if (activeCustomKey != null) {
+                        val customFallback = universalAiKeyManager.generateChatReply(
+                            savedKey = activeCustomKey,
+                            userPrompt = prompt,
+                            systemInstruction = "তুমি লাইভ ইন্টারনেট ও স্ক্রিন বিশ্লেষক। নির্ভুল বাংলায় উত্তর দাও।",
+                            historyPairs = emptyList(),
+                            enableLiveResearch = true
+                        ).getOrNull()?.trim().orEmpty()
+                        if (customFallback.isNotBlank()) return customFallback to collectedSources.keys.take(5).toList()
+                    }
+                    throw e3
+                }
+            }
         }
 
         return answerText to collectedSources.keys.take(5).toList()
@@ -392,7 +433,7 @@ class LiveScreen2DMonitorEngine(
                         thinkingConfig = thinkingConfig { thinkingLevel = level }
                         responseMimeType = "application/json"
                         responseSchema = storyboardSchema
-                        maxOutputTokens = 2400
+                        maxOutputTokens = 4096
                         temperature = 0.45f
                     }
                 )
@@ -405,19 +446,26 @@ class LiveScreen2DMonitorEngine(
         }
 
         return try {
-            streamSchema("gemini-4-hydrogen", ThinkingLevel.LOW, STORYBOARD_TIMEOUT_MS)
-        } catch (e: TimeoutCancellationException) {
-            currentCoroutineContext().ensureActive()
-            streamSchema("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, FALLBACK_TIMEOUT_MS)
+            streamSchema("gemini-4-hydrogen", ThinkingLevel.LOW, 18_000L)
         } catch (e: CancellationException) {
-            throw e
+            if (e !is TimeoutCancellationException) throw e
+            currentCoroutineContext().ensureActive()
+            runCatching {
+                streamSchema("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, 20_000L)
+            }.getOrElse {
+                runCatching {
+                    streamSchema("gemini-3.8-flash", ThinkingLevel.LOW, 20_000L)
+                }.getOrDefault(fallbackContext)
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Primary 2D storyboard failed, trying lite fallback: ${e.message}")
             runCatching {
-                streamSchema("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, FALLBACK_TIMEOUT_MS)
+                streamSchema("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, 20_000L)
+            }.recoverCatching {
+                streamSchema("gemini-3.8-flash", ThinkingLevel.LOW, 20_000L)
             }.getOrElse {
                 // Let upper layer convert groundedAnswer into clean 2D scenes instead of crashing
-                Log.w(TAG, "Lite 2D storyboard failed too; using grounded text fallback.")
+                Log.w(TAG, "All 2D storyboard models hit transient error; using grounded text fallback.")
                 fallbackContext
             }
         }
@@ -579,8 +627,8 @@ class LiveScreen2DMonitorEngine(
     private fun formatFriendlyErrorBn(e: Exception): String {
         val msg = e.message.orEmpty().lowercase()
         return when {
-            e is QuotaExceededException || "quota" in msg || "429" in msg || "resource_exhausted" in msg ->
-                "ফ্রি AI কোটা সাময়িকভাবে পূর্ণ হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করুন বা API ভল্ট থেকে কী দিন।"
+            e is QuotaExceededException || "quota" in msg || "429" in msg || "resource_exhausted" in msg || "rate limit" in msg ->
+                "Google ফ্রি AI-এর এই মুহূর্তের স্পিড/দৈনিক লিমিট (RPM/RPD) পূর্ণ হয়েছে। ১–২ মিনিট পর আবার চেষ্টা করুন অথবা সেটিংস/স্মার্ট হাব → API ভল্টে আপনার নিজস্ব ফ্রি Gemini/Groq কী যোগ করুন।"
             "app check" in msg ->
                 "Firebase App Check সক্রিয় হয়নি। Settings-এ Debug Token বা API ভল্টে API কী যোগ করুন।"
             e is TimeoutCancellationException || "timeout" in msg ->

@@ -338,14 +338,27 @@ class VideoStudioEngine(
             )
 
         val userContent = content { text(userPrompt) }
+        var searchQuotaBlocked = false
         suspend fun invoke(modelName: String, level: ThinkingLevel, timeoutMs: Long): String {
             return withTimeout(timeoutMs) {
+                val useSearchNow = useSearchGrounding && !searchQuotaBlocked
                 val resp = try {
-                    buildModel(modelName, level, useSearchGrounding).generateContent(userContent)
+                    buildModel(modelName, level, useSearchNow).generateContent(userContent)
+                } catch (e: QuotaExceededException) {
+                    if (useSearchNow) {
+                        searchQuotaBlocked = true
+                        Log.w(TAG, "Model $modelName hit Search Grounding quota; retrying without googleSearch tool.")
+                        buildModel(modelName, level, withSearch = false).generateContent(userContent)
+                    } else {
+                        throw e
+                    }
                 } catch (e: ServerException) {
                     val msg = e.message.orEmpty().lowercase()
-                    if (useSearchGrounding && ("400" in msg || "google_search" in msg || "grounding" in msg || "tool" in msg)) {
-                        Log.w(TAG, "Model $modelName rejected googleSearch tool; retrying without tool.")
+                    val isToolReject = "400" in msg || "google_search" in msg || "grounding" in msg || "tool" in msg
+                    val isSearchQuota = useSearchNow && ("429" in msg || "quota" in msg || "resource_exhausted" in msg || "rate limit" in msg)
+                    if (useSearchNow && (isToolReject || isSearchQuota)) {
+                        if (isSearchQuota) searchQuotaBlocked = true
+                        Log.w(TAG, "Model $modelName failed with googleSearch ($msg); retrying without tool.")
                         buildModel(modelName, level, withSearch = false).generateContent(userContent)
                     } else {
                         throw e
@@ -358,17 +371,25 @@ class VideoStudioEngine(
         }
 
         try {
-            return invoke("gemini-4-hydrogen", ThinkingLevel.LOW, PRIMARY_TIMEOUT_MS)
-        } catch (e: TimeoutCancellationException) {
+            return invoke("gemini-4-hydrogen", ThinkingLevel.LOW, 18_000L)
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "VideoStudio primary model timed out; trying fallback lite model", e)
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) throw e
             Log.w(TAG, "VideoStudio primary model transient failure; trying fallback: ${e.message}")
         }
-        return invoke("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, FALLBACK_TIMEOUT_MS)
+        return try {
+            invoke("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, 20_000L)
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
+            currentCoroutineContext().ensureActive()
+            invoke("gemini-3.8-flash", ThinkingLevel.LOW, 20_000L)
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) throw e
+            invoke("gemini-3.8-flash", ThinkingLevel.LOW, 20_000L)
+        }
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {

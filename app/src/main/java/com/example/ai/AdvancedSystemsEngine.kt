@@ -676,14 +676,27 @@ class AdvancedSystemsEngine(
             )
 
         val userContent = content { text(userPrompt) }
+        var searchQuotaBlocked = false
         suspend fun invokeModel(name: String, level: ThinkingLevel, timeoutMs: Long): String {
             return withTimeout(timeoutMs) {
+                val useSearchNow = enableLiveResearch && !searchQuotaBlocked
                 val resp = try {
-                    buildModel(name, level, useSearch = enableLiveResearch).generateContent(userContent)
+                    buildModel(name, level, useSearch = useSearchNow).generateContent(userContent)
+                } catch (e: QuotaExceededException) {
+                    if (useSearchNow) {
+                        searchQuotaBlocked = true
+                        Log.w(TAG, "Model $name hit Search Grounding quota; retrying with live research context only.")
+                        buildModel(name, level, useSearch = false).generateContent(userContent)
+                    } else {
+                        throw e
+                    }
                 } catch (e: ServerException) {
                     val msg = e.message.orEmpty().lowercase()
-                    if (enableLiveResearch && ("400" in msg || "google_search" in msg || "grounding" in msg || "tool" in msg)) {
-                        Log.w(TAG, "Model $name rejected googleSearch tool; retrying with live research context only.")
+                    val isToolReject = "400" in msg || "google_search" in msg || "grounding" in msg || "tool" in msg
+                    val isSearchQuota = useSearchNow && ("429" in msg || "quota" in msg || "resource_exhausted" in msg || "rate limit" in msg)
+                    if (useSearchNow && (isToolReject || isSearchQuota)) {
+                        if (isSearchQuota) searchQuotaBlocked = true
+                        Log.w(TAG, "Model $name failed with googleSearch ($msg); retrying with live research context only.")
                         buildModel(name, level, useSearch = false).generateContent(userContent)
                     } else {
                         throw e
@@ -696,16 +709,24 @@ class AdvancedSystemsEngine(
         }
 
         try {
-            return invokeModel(primaryName, primaryThinking, AI_PRIMARY_TIMEOUT_MS)
-        } catch (e: TimeoutCancellationException) {
+            return invokeModel(primaryName, primaryThinking, 18_000L)
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary model ($primaryName) timed out; trying fallback ($fallbackName)", e)
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) throw e
             Log.w(TAG, "Primary model ($primaryName) hit transient error; trying fallback ($fallbackName): ${e.message}")
         }
-        return invokeModel(fallbackName, fallbackThinking, AI_FALLBACK_TIMEOUT_MS)
+        return try {
+            invokeModel(fallbackName, fallbackThinking, 20_000L)
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
+            currentCoroutineContext().ensureActive()
+            invokeModel("gemini-3.8-flash", ThinkingLevel.LOW, 20_000L)
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) throw e
+            invokeModel("gemini-3.8-flash", ThinkingLevel.LOW, 20_000L)
+        }
     }
 }
