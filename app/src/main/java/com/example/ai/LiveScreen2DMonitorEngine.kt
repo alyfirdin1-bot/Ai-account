@@ -134,7 +134,7 @@ class LiveScreen2DMonitorEngine(
 
             // Call 1: Live Internet Grounding + Multimodal Screen Inspection
             onPhaseUpdate("Google লাইভ সার্চ দিয়ে যাচাই চলছে...")
-            val (groundedAnswer, webSources) = runLiveResearchAndVision(
+            val researchOutcome = runLiveResearchAndVision(
                 question = effectiveQuestion,
                 webUrl = cleanUrl,
                 urlSnippet = urlSnippet,
@@ -143,23 +143,27 @@ class LiveScreen2DMonitorEngine(
                 researchQuery = researchQuery
             )
 
-            // Call 2: Structured 2D Animation Storyboard Director
-            onPhaseUpdate("2D অ্যানিমেশন দৃশ্য ও ডায়াগ্রাম সাজানো হচ্ছে...")
-            val (finalSummary, scenes) = generateStructured2DScenes(
-                question = effectiveQuestion,
-                groundedAnswer = groundedAnswer,
-                webSources = webSources,
-                feedbackNote = null,
-                existingScenes = emptyList()
-            )
+            // Call 2: Structured 2D Animation Storyboard Director (skip redundant LLM call if AI quota paused & web report already built)
+            val (finalSummary, scenes) = if (researchOutcome.usedDirectWebReport && researchOutcome.webReport != null) {
+                buildScenesFromLiveWebReport(effectiveQuestion, researchOutcome.webReport)
+            } else {
+                onPhaseUpdate("2D অ্যানিমেশন দৃশ্য ও ডায়াগ্রাম সাজানো হচ্ছে...")
+                generateStructured2DScenes(
+                    question = effectiveQuestion,
+                    groundedAnswer = researchOutcome.answerText,
+                    webSources = researchOutcome.sources,
+                    feedbackNote = null,
+                    existingScenes = emptyList()
+                )
+            }
 
             val project = Monitor2DExplainerProject(
                 id = UUID.randomUUID().toString(),
                 question = effectiveQuestion,
                 sourceUrl = cleanUrl,
                 screenSummarySnippet = cleanScreen.take(900),
-                webAnswerSummaryBn = finalSummary.ifBlank { groundedAnswer.take(1600) },
-                webSources = webSources,
+                webAnswerSummaryBn = finalSummary.ifBlank { researchOutcome.answerText.take(1600) },
+                webSources = researchOutcome.sources,
                 scenes = scenes,
                 usedVoiceLabelBn = voiceLabelBn
             )
@@ -206,6 +210,13 @@ class LiveScreen2DMonitorEngine(
         }
     }
 
+    private data class LiveResearchOutcome(
+        val answerText: String,
+        val sources: List<String>,
+        val usedDirectWebReport: Boolean = false,
+        val webReport: WebResearchReport? = null
+    )
+
     private suspend fun runLiveResearchAndVision(
         question: String,
         webUrl: String,
@@ -213,23 +224,26 @@ class LiveScreen2DMonitorEngine(
         screenSummary: String,
         screenBitmap: Bitmap?,
         researchQuery: String
-    ): Pair<String, List<String>> {
+    ): LiveResearchOutcome {
         val collectedSources = LinkedHashMap<String, String>()
         val scaledBitmap = screenBitmap?.let { scaleBitmapIfNeeded(it, maxDim = 960) }
 
-        val webFallbackReport = runCatching {
-            LiveWebResearchService.research(researchQuery, maxSources = 5)
-        }.getOrNull()
-
-        webFallbackReport?.sources?.forEach { src ->
-            val label = src.origin.ifBlank { src.title.take(28) }
-            if (label.isNotBlank() && label !in collectedSources) {
-                collectedSources[label] = src.url
+        var cachedWebReport: WebResearchReport? = null
+        var webReportFetched = false
+        suspend fun getOrFetchWebReport(): WebResearchReport? {
+            if (!webReportFetched) {
+                webReportFetched = true
+                cachedWebReport = runCatching {
+                    LiveWebResearchService.research(researchQuery, maxSources = 6)
+                }.getOrNull()
             }
+            return cachedWebReport
         }
 
-        val prompt = buildString {
-            appendLine("তুমি 'প্রিয়া' — একজন রিয়েল-টাইম ইন্টারনেট রিসার্চার ও লাইভ স্ক্রিন মনিটর বিশ্লেষক।")
+        val todayLabel = java.text.SimpleDateFormat("dd MMM yyyy, EEEE", java.util.Locale.US).format(java.util.Date())
+        fun buildPrompt(extraWebContext: String = ""): String = buildString {
+            appendLine("তুমি 'প্রিয়া' — একজন রিয়েল-টাইম Google Search ও Web Grounding-সক্ষম ইন্টারনেট রিসার্চার এবং লাইভ স্ক্রিন মনিটর বিশ্লেষক।")
+            appendLine("আজকের প্রকৃত তারিখ: $todayLabel।")
             appendLine("ইউজারের প্রশ্ন / নির্দেশনা: $question")
             if (webUrl.isNotBlank()) {
                 appendLine("প্রদত্ত ওয়েব লিংক: $webUrl")
@@ -243,28 +257,42 @@ class LiveScreen2DMonitorEngine(
             if (scaledBitmap != null) {
                 appendLine("\nসংযুক্ত স্ক্রিনশট/লাইভ স্ক্রিন ছবিটি মনোযোগ দিয়ে দেখে স্ক্রিনের বিষয়বস্তু প্রশ্নের সাথে মিলিয়ে নাও।")
             }
-            if (webFallbackReport != null && webFallbackReport.hasResults) {
-                appendLine("\n${webFallbackReport.toAiContextBlock()}")
+            if (extraWebContext.isNotBlank()) {
+                appendLine("\n$extraWebContext")
             }
-            appendLine("\nনির্দেশনা: সবসময় সাম্প্রতিক রিয়েল-টাইম তথ্য ব্যবহার করে স্পষ্ট, নির্ভুল ও গোছানো বাংলায় কীভাবে এবং কেন বিষয়টি ঘটেছে তা ধাপে ধাপে ব্যাখ্যা করো (৪–৬টি পরিষ্কার পয়েন্টে)।")
+            appendLine("\nনির্দেশনা: সবসময় Google Search (`google_search`) Web Grounding ব্যবহার করে সাম্প্রতিক রিয়েল-টাইম যাচাইকৃত তথ্য খুঁজে বের করো এবং স্পষ্ট, নির্ভুল ও গোছানো বাংলায় ৪–৬টি পয়েন্টে ব্যাখ্যা করো। কোনো তথ্য বা তারিখ সার্চে না পাওয়া গেলে আন্দাজে বানোয়াট তথ্য যোগ করবে না।")
         }
+
+        val basePrompt = buildPrompt()
 
         val activeCustomKey = runCatching { settingsRepository.getActiveCustomAiKey() }.getOrNull()
         if (activeCustomKey != null && (scaledBitmap == null || !isAppCheckReadyForAutoAi())) {
+            val backupReport = getOrFetchWebReport()
+            backupReport?.sources?.forEach { src ->
+                val label = src.origin.ifBlank { src.title.take(28) }
+                if (label.isNotBlank() && label !in collectedSources) {
+                    collectedSources[label] = src.url
+                }
+            }
             val res = universalAiKeyManager.generateChatReply(
                 savedKey = activeCustomKey,
-                userPrompt = prompt,
+                userPrompt = buildPrompt(backupReport?.takeIf { it.hasResults }?.toAiContextBlock().orEmpty()),
                 systemInstruction = "তুমি লাইভ ইন্টারনেট ও স্ক্রিন বিশ্লেষক। নির্ভুল বাংলায় উত্তর দাও।",
                 historyPairs = emptyList(),
                 enableLiveResearch = true
             )
             val txt = res.getOrNull()?.trim().orEmpty()
             if (txt.isNotBlank()) {
-                return txt to collectedSources.keys.take(5).toList()
+                return LiveResearchOutcome(txt, collectedSources.keys.take(5).toList())
             }
         }
 
-        suspend fun invokeModel(modelName: String, level: ThinkingLevel, withSearch: Boolean): String {
+        suspend fun invokeModel(
+            modelName: String,
+            level: ThinkingLevel,
+            withSearch: Boolean,
+            promptText: String
+        ): String {
             val model = Firebase.ai.generativeModel(
                 modelName = modelName,
                 generationConfig = generationConfig {
@@ -276,7 +304,7 @@ class LiveScreen2DMonitorEngine(
             )
             val input = content("user") {
                 if (scaledBitmap != null) image(scaledBitmap)
-                text(prompt)
+                text(promptText)
             }
             val resp = model.generateContent(input)
             resp.candidates.firstOrNull()?.groundingMetadata?.groundingChunks?.forEach { gChunk ->
@@ -291,18 +319,34 @@ class LiveScreen2DMonitorEngine(
             return resp.text.orEmpty().trim().ifBlank { error("AI থেকে খালি তথ্য এসেছে।") }
         }
 
+        suspend fun runWithLazyWebContext(modelName: String, level: ThinkingLevel): String {
+            val report = getOrFetchWebReport()
+            report?.sources?.forEach { src ->
+                val label = src.origin.ifBlank { src.title.take(28) }
+                if (label.isNotBlank() && label !in collectedSources) {
+                    collectedSources[label] = src.url
+                }
+            }
+            val fallbackPrompt = buildPrompt(report?.takeIf { it.hasResults }?.toAiContextBlock().orEmpty())
+            return invokeModel(modelName, level, withSearch = false, promptText = fallbackPrompt)
+        }
+
         var searchGroundingBlockedByQuota = false
 
         suspend fun attempt(modelName: String, level: ThinkingLevel, timeoutMs: Long): String {
             return withTimeout(timeoutMs) {
                 val useSearchNow = !searchGroundingBlockedByQuota
                 try {
-                    invokeModel(modelName, level, withSearch = useSearchNow)
+                    if (useSearchNow) {
+                        invokeModel(modelName, level, withSearch = true, promptText = basePrompt)
+                    } else {
+                        runWithLazyWebContext(modelName, level)
+                    }
                 } catch (e: QuotaExceededException) {
                     if (useSearchNow) {
                         searchGroundingBlockedByQuota = true
                         Log.w(TAG, "$modelName hit quota with googleSearch; retrying with LiveWebResearchService context only.")
-                        invokeModel(modelName, level, withSearch = false)
+                        runWithLazyWebContext(modelName, level)
                     } else {
                         throw e
                     }
@@ -313,7 +357,7 @@ class LiveScreen2DMonitorEngine(
                     if (useSearchNow && (isToolRejection || isSearchQuota)) {
                         if (isSearchQuota) searchGroundingBlockedByQuota = true
                         Log.w(TAG, "$modelName failed with googleSearch ($msg); retrying with web context only.")
-                        invokeModel(modelName, level, withSearch = false)
+                        runWithLazyWebContext(modelName, level)
                     } else {
                         throw e
                     }
@@ -333,7 +377,28 @@ class LiveScreen2DMonitorEngine(
                 if (e2 is CancellationException && e2 !is TimeoutCancellationException) throw e2
                 if (e2 !is TimeoutCancellationException && !isTransientAiFailure(e2)) throw e2
                 currentCoroutineContext().ensureActive()
-                attempt("gemini-3.8-flash", ThinkingLevel.LOW, 20_000L)
+                try {
+                    attempt("gemini-3.8-flash", ThinkingLevel.LOW, 20_000L)
+                } catch (e3: Exception) {
+                    val webFallbackReport = getOrFetchWebReport()
+                    if (webFallbackReport != null && webFallbackReport.hasResults) {
+                        webFallbackReport.sources.forEach { src ->
+                            val label = src.origin.ifBlank { src.title.take(28) }
+                            if (label.isNotBlank() && label !in collectedSources) {
+                                collectedSources[label] = src.url
+                            }
+                        }
+                        return LiveResearchOutcome(
+                            answerText = webFallbackReport.toHumanReadableBengaliReport(
+                                "ℹ️ Google ফ্রি AI সাময়িকভাবে ব্যস্ত থাকায় সরাসরি লাইভ ইন্টারনেট সার্চ ফলাফল দেখানো হলো:"
+                            ),
+                            sources = collectedSources.keys.take(5).toList(),
+                            usedDirectWebReport = true,
+                            webReport = webFallbackReport
+                        )
+                    }
+                    throw e3
+                }
             }
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) throw e
@@ -348,22 +413,73 @@ class LiveScreen2DMonitorEngine(
                 try {
                     attempt("gemini-3.8-flash", ThinkingLevel.LOW, 20_000L)
                 } catch (e3: Exception) {
+                    val webFallbackReport = getOrFetchWebReport()
+                    webFallbackReport?.sources?.forEach { src ->
+                        val label = src.origin.ifBlank { src.title.take(28) }
+                        if (label.isNotBlank() && label !in collectedSources) {
+                            collectedSources[label] = src.url
+                        }
+                    }
                     if (activeCustomKey != null) {
                         val customFallback = universalAiKeyManager.generateChatReply(
                             savedKey = activeCustomKey,
-                            userPrompt = prompt,
+                            userPrompt = buildPrompt(webFallbackReport?.takeIf { it.hasResults }?.toAiContextBlock().orEmpty()),
                             systemInstruction = "তুমি লাইভ ইন্টারনেট ও স্ক্রিন বিশ্লেষক। নির্ভুল বাংলায় উত্তর দাও।",
                             historyPairs = emptyList(),
                             enableLiveResearch = true
                         ).getOrNull()?.trim().orEmpty()
-                        if (customFallback.isNotBlank()) return customFallback to collectedSources.keys.take(5).toList()
+                        if (customFallback.isNotBlank()) {
+                            return LiveResearchOutcome(customFallback, collectedSources.keys.take(5).toList())
+                        }
+                    }
+                    if (webFallbackReport != null && webFallbackReport.hasResults) {
+                        return LiveResearchOutcome(
+                            answerText = webFallbackReport.toHumanReadableBengaliReport(
+                                "ℹ️ Google ফ্রি AI কোটা সাময়িকভাবে পূর্ণ থাকায় সরাসরি লাইভ ইন্টারনেট থেকে প্রাপ্ত তথ্য ও সূত্র দেখানো হলো:"
+                            ),
+                            sources = collectedSources.keys.take(5).toList(),
+                            usedDirectWebReport = true,
+                            webReport = webFallbackReport
+                        )
                     }
                     throw e3
                 }
             }
         }
 
-        return answerText to collectedSources.keys.take(5).toList()
+        return LiveResearchOutcome(answerText, collectedSources.keys.take(5).toList())
+    }
+
+    private fun buildScenesFromLiveWebReport(
+        question: String,
+        report: WebResearchReport
+    ): Pair<String, List<Monitor2DScene>> {
+        val summary = report.toHumanReadableBengaliReport(
+            "🌐 লাইভ ইন্টারনেট সার্চ ফলাফল (Google/Bing News ও Web সূত্র থেকে সরাসরি সংগৃহীত):"
+        )
+        val scenes = report.sources.take(5).mapIndexed { idx, src ->
+            val snippetText = src.snippet.takeIf { it.isNotBlank() && !it.equals(src.title, ignoreCase = true) }
+                ?: "সূত্র: ${src.origin}"
+            Monitor2DScene(
+                stepNumber = idx + 1,
+                titleBn = src.title.take(75),
+                narrationBn = "${src.origin} থেকে প্রাপ্ত তথ্য: ${src.title}. $snippetText".take(360),
+                diagramType = if (idx == 0) Monitor2DDiagramType.INTERNET_SEARCH else Monitor2DDiagramType.TIMELINE,
+                characterMood = if (idx == report.sources.take(5).lastIndex) {
+                    Monitor2DCharacterMood.POINTING
+                } else {
+                    Monitor2DCharacterMood.EXPLAIN
+                },
+                nodeLabels = listOf(
+                    src.origin.take(22).ifBlank { "ইন্টারনেট সূত্র" },
+                    question.take(22).ifBlank { "লাইভ সার্চ" },
+                    "তথ্য ${idx + 1}"
+                ),
+                visualCueBn = "${src.origin} থেকে লাইভ ওয়েব ফলাফল",
+                accentHex = accentPalette[idx % accentPalette.size]
+            )
+        }
+        return summary to scenes
     }
 
     private suspend fun generateStructured2DScenes(

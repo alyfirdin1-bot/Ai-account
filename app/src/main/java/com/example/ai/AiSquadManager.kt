@@ -129,14 +129,27 @@ class AiSquadManager(
 
         val userContent = content { text(userPrompt) }
 
+        var searchQuotaBlocked = false
         suspend fun invokeWithSearchFallback(name: String, level: ThinkingLevel, maxTokens: Int, timeoutMs: Long): String {
             return withTimeout(timeoutMs) {
+                val useSearchNow = !searchQuotaBlocked
                 val resp = try {
-                    buildSquadModel(name, level, maxTokens, useSearch = true).generateContent(userContent)
+                    buildSquadModel(name, level, maxTokens, useSearch = useSearchNow).generateContent(userContent)
+                } catch (e: QuotaExceededException) {
+                    if (useSearchNow) {
+                        searchQuotaBlocked = true
+                        Log.w(TAG, "Model $name hit Search Grounding quota; retrying with live research context only.")
+                        buildSquadModel(name, level, maxTokens, useSearch = false).generateContent(userContent)
+                    } else {
+                        throw e
+                    }
                 } catch (e: ServerException) {
                     val msg = e.message.orEmpty().lowercase()
-                    if ("400" in msg || "google_search" in msg || "grounding" in msg || "tool" in msg) {
-                        Log.w(TAG, "Model $name rejected googleSearch tool; retrying with live research context only.")
+                    val isToolReject = "400" in msg || "google_search" in msg || "grounding" in msg || "tool" in msg
+                    val isSearchQuota = useSearchNow && ("429" in msg || "quota" in msg || "resource_exhausted" in msg || "rate limit" in msg)
+                    if (useSearchNow && (isToolReject || isSearchQuota)) {
+                        if (isSearchQuota) searchQuotaBlocked = true
+                        Log.w(TAG, "Model $name googleSearch failed ($msg); retrying with live research context only.")
                         buildSquadModel(name, level, maxTokens, useSearch = false).generateContent(userContent)
                     } else {
                         throw e
@@ -149,17 +162,25 @@ class AiSquadManager(
         }
 
         try {
-            return invokeWithSearchFallback("gemini-4-hydrogen", ThinkingLevel.LOW, 3000, PRIMARY_TIMEOUT_MS)
-        } catch (e: TimeoutCancellationException) {
+            return invokeWithSearchFallback("gemini-4-hydrogen", ThinkingLevel.LOW, 3000, 18_000L)
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
             currentCoroutineContext().ensureActive()
             Log.w(TAG, "Primary squad model timed out; trying fallback lite model", e)
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             if (!isTransientAiFailure(e)) throw e
             Log.w(TAG, "Primary squad model hit transient error; trying fallback lite model: ${e.message}")
         }
-        return invokeWithSearchFallback("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, 2500, FALLBACK_TIMEOUT_MS)
+        return try {
+            invokeWithSearchFallback("gemini-3.5-flash-lite", ThinkingLevel.MINIMAL, 2500, 20_000L)
+        } catch (e: CancellationException) {
+            if (e !is TimeoutCancellationException) throw e
+            currentCoroutineContext().ensureActive()
+            invokeWithSearchFallback("gemini-3.8-flash", ThinkingLevel.LOW, 2500, 20_000L)
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) throw e
+            invokeWithSearchFallback("gemini-3.8-flash", ThinkingLevel.LOW, 2500, 20_000L)
+        }
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {

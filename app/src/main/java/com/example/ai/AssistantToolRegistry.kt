@@ -21,12 +21,20 @@ import com.example.security.AntiTheftManager
 import com.example.security.FocusGuardManager
 import com.example.security.SosGuardianManager
 import com.example.service.PriyaAccessibilityService
+import com.google.firebase.Firebase
+import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.FunctionCallPart
 import com.google.firebase.ai.type.FunctionDeclaration
 import com.google.firebase.ai.type.FunctionResponsePart
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.Tool
+import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
@@ -76,7 +84,7 @@ class AssistantToolRegistry(
         ),
         FunctionDeclaration(
             name = "live_web_research",
-            description = "Searches and researches the live internet (DuckDuckGo & Wikipedia in Bengali/English) for up-to-date news, prices, weather, facts, people, tech, or any current topic and returns verified sources.",
+            description = "Performs real-time Google Search Web Grounding plus live web verification (Google/Bing News, Wikipedia, live weather, live currency rates). ALWAYS call this before answering any factual, news, event, weather, currency, price, sports, or current topic question and state only verified facts.",
             parameters = mapOf(
                 "query" to Schema.string("Concise search query in Bengali or English."),
                 "max_sources" to Schema.integer("Number of sources to fetch (1-6, default 5).")
@@ -410,9 +418,48 @@ class AssistantToolRegistry(
                 "live_web_research" -> {
                     val query = call.argString("query")
                     val maxSources = (call.argInt("max_sources") ?: 5).coerceIn(1, 6)
-                    val report = LiveWebResearchService.research(query, maxSources)
-                    logToolBadge("লাইভ রিসার্চ: $query (${report.sources.size} সূত্র)")
-                    resultPayload(report.hasResults, report.toToolMessageBn())
+                    val todayLabel = SimpleDateFormat("dd MMM yyyy, EEEE", Locale.US).format(Date())
+                    val googleGroundedResult = try {
+                        withTimeout(10_000L) {
+                            val groundingModel = Firebase.ai.generativeModel(
+                                modelName = "gemini-3.5-flash-lite",
+                                generationConfig = generationConfig {
+                                    thinkingConfig = thinkingConfig { thinkingLevel = ThinkingLevel.MINIMAL }
+                                    maxOutputTokens = 900
+                                },
+                                tools = listOf(Tool.googleSearch())
+                            )
+                            val resp = groundingModel.generateContent(
+                                "আজকের প্রকৃত তারিখ: $todayLabel। নিচের প্রশ্নের জন্য Google Search দিয়ে সাম্প্রতিক লাইভ তথ্য যাচাই করে ২-৪ বাক্যে স্পষ্ট উত্তর দাও (বানোয়াট কিছু লিখবে না): $query"
+                            )
+                            val text = resp.text?.trim().orEmpty()
+                            val groundedSources = resp.candidates.firstOrNull()?.groundingMetadata?.groundingChunks
+                                ?.mapNotNull { chunk ->
+                                    chunk.web?.domain?.takeIf { it.isNotBlank() }
+                                        ?: chunk.web?.title?.takeIf { it.isNotBlank() }
+                                }
+                                ?.distinct()
+                                ?.take(maxSources)
+                                .orEmpty()
+                            if (text.isNotBlank()) text to groundedSources else null
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "Google Search Web Grounding tool fallback to LiveWebResearchService: ${e.message}")
+                        null
+                    }
+
+                    if (googleGroundedResult != null) {
+                        val (answer, sources) = googleGroundedResult
+                        val sourceSuffix = if (sources.isNotEmpty()) "\nসূত্র: ${sources.joinToString(", ")}" else ""
+                        logToolBadge("Google Web Grounding: $query (${sources.size} সূত্র)")
+                        resultPayload(true, "$answer$sourceSuffix")
+                    } else {
+                        val report = LiveWebResearchService.research(query, maxSources)
+                        logToolBadge("লাইভ রিসার্চ: $query (${report.sources.size} সূত্র)")
+                        resultPayload(report.hasResults, report.toToolMessageBn())
+                    }
                 }
 
                 "search_anywhere" -> {

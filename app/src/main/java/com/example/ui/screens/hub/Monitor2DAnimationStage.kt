@@ -475,8 +475,9 @@ fun Monitor2DAnimationStage(
                 }
             }
 
-            // Grounded Web Sources
+            // Grounded Web Sources (clickable to inspect live sources)
             if (project.webSources.isNotEmpty()) {
+                val uriHandler = androidx.compose.ui.platform.LocalUriHandler.current
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -485,16 +486,27 @@ fun Monitor2DAnimationStage(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("🌐 সূত্র:", style = MaterialTheme.typography.labelSmall, color = PriyaSky)
-                    project.webSources.forEach { src ->
+                    project.webSources.forEachIndexed { idx, src ->
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MidnightSurfaceVariant
+                            color = MidnightSurfaceVariant,
+                            onClick = {
+                                val target = if (src.startsWith("http://") || src.startsWith("https://")) {
+                                    src
+                                } else {
+                                    "https://www.google.com/search?q=" + android.net.Uri.encode("${project.question} $src")
+                                }
+                                runCatching { uriHandler.openUri(target) }
+                            },
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .testTag("monitor_web_source_$idx")
                         ) {
                             Text(
-                                text = src,
+                                text = "🔗 $src",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                color = PriyaSky,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                             )
                         }
                     }

@@ -85,8 +85,8 @@ import kotlin.math.max
 import kotlin.math.sqrt
 
 private const val TAG = "PriyaLiveVoice"
-private const val PRIMARY_CHAT_TIMEOUT_MS = 10_000L
-private const val PRIMARY_VISION_TIMEOUT_MS = 15_000L
+private const val PRIMARY_CHAT_TIMEOUT_MS = 18_000L
+private const val PRIMARY_VISION_TIMEOUT_MS = 20_000L
 private const val FALLBACK_TIMEOUT_MS = 22_000L
 private const val LIVE_CONNECT_TIMEOUT_MS = 5_000L
 private const val LIVE_PRIMARY_MODEL = "gemini-3.1-flash-live-preview"
@@ -179,15 +179,17 @@ class PriyaLiveVoiceManager(
             """.trimIndent()
         }
 
+        val todayLabel = java.text.SimpleDateFormat("dd MMM yyyy, EEEE", java.util.Locale.US).format(java.util.Date())
         return content {
             text(
                 """
                 $personaInstruction
+                - আজকের প্রকৃত তারিখ: $todayLabel।
                 - ফোন বা অ্যাপের কাজের জন্য সরাসরি সঠিক টুল কল করো:
                   • আচরণ, পোশাক ও ওয়ালপেপার: switch_priya_behavior_mode, switch_priya_outfit, set_priya_wallpaper, toggle_floating_character, switch_live_voice_speaker, assign_task_to_ai_agent, get_completed_tasks_from_box।
                   • ইউজার যদি প্রিয়াকে পোশাক বদলাতে বলে ("আগের পোশাক পরো", "অ্যাপ্রন পরো", "কার্ডিগান পরো", "আসল ছবি ১", "আসল ছবি ২", "পোশাক পরিবর্তন করো", "এই পোশাকেই থাকো"), তবে অবিলম্বে switch_priya_outfit কল করো (কোনো অশ্লীল বা কাপড় খোলার অনুরোধ বিনয়ের সাথে না করে ভিন্ন পোশাক অফার করবে)।
                   • অ্যাপ খোলা/বন্ধ: open_app, close_or_exit_app।
-                  • লাইভ ইন্টারনেট রিসার্চ: live_web_research (যেকোনো সাম্প্রতিক খবর, দাম, আবহাওয়া, খেলা, ব্যক্তি, প্রযুক্তি বা অজানা তথ্যের জন্য আগে ইন্টারনেটে লাইভ রিসার্চ করো; পুরোনো অনুমান দিবে না)।
+                  • লাইভ Google সার্চ ও Web Grounding: যেকোনো সাম্প্রতিক খবর, দাম, মুদ্রা রেট, আবহাওয়া, খেলা, ব্যক্তি, প্রযুক্তি বা অজানা তথ্যের জন্য প্রথমে সরাসরি Google Search (`google_search`) গ্রাউন্ডিং ব্যবহার করে অথবা `live_web_research` টুল কল করে একদম সাম্প্রতিক যাচাইকৃত সঠিক তথ্য বলো; পুরোনো অনুমান বা কল্পনা দিবে না।
                   • সার্চ/UI এজেন্ট: search_anywhere -> inspect_interactive_ui দিয়ে @(x%,y%) দেখে click_text বা tap_screen_coordinates, type_text_on_screen।
                   • স্ক্রিন পড়া/অনুবাদ/অ্যাকশন: read_screen_content, translate_screen_to_bengali, accessibility_action।
                   • কল/মেসেজ ও রিপ্লাই স্টাইল: make_call, answer_incoming_call, reject_or_end_call, send_message, read_recent_messages, save_contact_reply_style।
@@ -224,6 +226,7 @@ class PriyaLiveVoiceManager(
         settings: AssistantSettings = cachedSettings,
         useGoogleSearchTool: Boolean = true
     ): GenerativeModel {
+        val todayLabel = java.text.SimpleDateFormat("dd MMM yyyy, EEEE", java.util.Locale.US).format(java.util.Date())
         val memorySection = if (memories.isNotEmpty()) {
             "\nইউজারের স্মার্ট মেমোরি: " + memories.take(8).joinToString(" | ")
         } else ""
@@ -231,9 +234,10 @@ class PriyaLiveVoiceManager(
             text(
                 """
                 ${buildBehaviorPersonaDescription(settings)}
-                - তুমি Google-এর রিয়েল-টাইম ইন্টারনেট সার্চ-সক্ষম Gemini এআই ('প্রিয়া')।
-                - ইউজার যা জানতে চাইবে—খবর, দাম, খেলা, ব্যক্তি, প্রযুক্তি, আবহাওয়া, ইতিহাস, পণ্য বা যেকোনো সাধারণ প্রশ্ন—সবসময় Google Search / লাইভ ইন্টারনেট তথ্য ব্যবহার করে সাম্প্রতিক ও যাচাইকৃত উত্তর স্বাভাবিক ও স্পষ্ট বাংলায় দাও।
-                - কোনো তথ্য নিশ্চিত না হলে বা সার্চে না পাওয়া গেলে স্পষ্ট করে বলো, পুরোনো অনুমান দিবে না।$memorySection
+                - আজকের প্রকৃত তারিখ: $todayLabel।
+                - তুমি রিয়েল-টাইম Google Search ও Web Grounding-সক্ষম Gemini এআই ('প্রিয়া')।
+                - ইউজার যে কোনো তথ্য, সাম্প্রতিক ঘটনা, খবর, দাম, মুদ্রা রেট, আবহাওয়া, খেলা, অনুষ্ঠান, ব্যক্তি, প্রযুক্তি বা প্রশ্ন চাইলে প্রথমেই তোমার Google Search (`google_search`) গ্রাউন্ডিং টুল ব্যবহার করে একদম সাম্প্রতিক লাইভ তথ্য যাচাই করবে এবং তারপর স্পষ্ট ও প্রাকৃতিক বাংলায় উত্তর দেবে।
+                - কঠোর নিয়ম: Google Search / গ্রাউন্ডিং থেকে পাওয়া যাচাইকৃত তথ্যের বাইরে অনুমান বা কল্পনা করে কোনো তারিখ, সংখ্যা বা ঘটনা বানাবে না। কোনো তথ্য না পাওয়া গেলে সেটা সরাসরি বলবে।$memorySection
                 """.trimIndent()
             )
         }
@@ -431,7 +435,11 @@ class PriyaLiveVoiceManager(
         initialPrompt: String?,
         silentWaitForOwner: Boolean
     ) {
-        val tools = listOf(Tool.functionDeclarations(toolRegistry.declarations))
+        val functionTools = listOf(Tool.functionDeclarations(toolRegistry.declarations))
+        val toolsWithGoogleSearch = listOf(
+            Tool.googleSearch(),
+            Tool.functionDeclarations(toolRegistry.declarations)
+        )
         val systemInstruction = buildSystemPrompt(memories, settings)
 
         val fastVadConfig = realtimeInputConfig {
@@ -463,11 +471,14 @@ class PriyaLiveVoiceManager(
         }
 
         val attemptBuilders: List<Pair<String, LiveGenerationConfigWithTools>> = listOf(
-            "primary-fastvad" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, liveConfigFastVad, tools),
-            "primary-standard" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, liveConfigStandard, tools),
-            "secondary-fastvad" to LiveGenerationConfigWithTools(LIVE_SECONDARY_MODEL, liveConfigFastVad, tools),
-            "secondary-standard" to LiveGenerationConfigWithTools(LIVE_SECONDARY_MODEL, liveConfigStandard, tools),
-            "primary-minimal-tools" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, minimalAudioConfig, tools),
+            "primary-fastvad-search" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, liveConfigFastVad, toolsWithGoogleSearch),
+            "primary-fastvad" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, liveConfigFastVad, functionTools),
+            "primary-standard-search" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, liveConfigStandard, toolsWithGoogleSearch),
+            "primary-standard" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, liveConfigStandard, functionTools),
+            "secondary-fastvad-search" to LiveGenerationConfigWithTools(LIVE_SECONDARY_MODEL, liveConfigFastVad, toolsWithGoogleSearch),
+            "secondary-fastvad" to LiveGenerationConfigWithTools(LIVE_SECONDARY_MODEL, liveConfigFastVad, functionTools),
+            "secondary-standard" to LiveGenerationConfigWithTools(LIVE_SECONDARY_MODEL, liveConfigStandard, functionTools),
+            "primary-minimal-tools" to LiveGenerationConfigWithTools(LIVE_PRIMARY_MODEL, minimalAudioConfig, functionTools),
             "secondary-minimal-bare" to LiveGenerationConfigWithTools(LIVE_SECONDARY_MODEL, minimalAudioConfig, null)
         )
 
@@ -1122,7 +1133,22 @@ class PriyaLiveVoiceManager(
                 val scaledCamera = liveCameraBitmap?.let { scaleBitmapIfNeeded(it, maxDim = 960) }
 
                 val replyText: String = if (wantsLiveGoogleSearch) {
-                    AppStateBus.updateLiveState(LiveVoiceState.ProcessingTool("Google Search-এ রিয়েল-টাইম তথ্য খোঁজা হচ্ছে..."))
+                    AppStateBus.updateLiveState(
+                        LiveVoiceState.ProcessingTool("Google Search ও Web Grounding দিয়ে লাইভ তথ্য যাচাই হচ্ছে...")
+                    )
+
+                    var cachedWebReport: WebResearchReport? = null
+                    var webReportFetched = false
+                    suspend fun getOrFetchWebReport(): WebResearchReport? {
+                        if (!webReportFetched) {
+                            webReportFetched = true
+                            cachedWebReport = runCatching {
+                                LiveWebResearchService.research(effectiveText, maxSources = 6)
+                            }.getOrNull()
+                        }
+                        return cachedWebReport
+                    }
+
                     val primarySearchName = if (chosenBuiltIn == BuiltInFreeAiModel.GEMINI_3_5_FLASH_LITE_INSTANT) {
                         "gemini-3.5-flash-lite"
                     } else {
@@ -1143,11 +1169,11 @@ class PriyaLiveVoiceManager(
                     suspend fun streamGoogleSearch(modelName: String, level: ThinkingLevel): String {
                         val collectedSources = LinkedHashMap<String, String>()
                         val overall = StringBuilder()
-                        val searchContent = content("user") { text(effectiveText) }
+
                         suspend fun runLiveWebFallback() {
                             overall.clear()
-                            val report = LiveWebResearchService.research(effectiveText, maxSources = 5)
-                            val groundedPrompt = if (report.hasResults) {
+                            val report = getOrFetchWebReport()
+                            val groundedPrompt = if (report != null && report.hasResults) {
                                 report.sources.forEach { src ->
                                     val key = src.origin.ifBlank { src.title.take(28) }
                                     if (key !in collectedSources) collectedSources[key] = src.url
@@ -1167,16 +1193,18 @@ class PriyaLiveVoiceManager(
                             }
                         }
 
+                        var usedNativeGrounding = false
                         try {
                             val liveModel = createLiveSearchModel(modelName, level, memories, latestSettings, useGoogleSearchTool = true)
                             val chat = liveModel.startChat(history = historySnapshot)
-                            chat.sendMessageStream(searchContent).collect { chunk ->
+                            chat.sendMessageStream(content("user") { text(effectiveText) }).collect { chunk ->
                                 val delta = chunk.text
                                 if (!delta.isNullOrEmpty()) {
                                     overall.append(delta)
                                     AppStateBus.upsertStreamingPriyaMessage(streamEntryId, overall.toString())
                                 }
-                                chunk.candidates.firstOrNull()?.groundingMetadata?.groundingChunks?.forEach { gChunk ->
+                                val gMetadata = chunk.candidates.firstOrNull()?.groundingMetadata
+                                gMetadata?.groundingChunks?.forEach { gChunk ->
                                     val web = gChunk.web
                                     val label = web?.domain?.takeIf { it.isNotBlank() }
                                         ?: web?.title?.takeIf { it.isNotBlank() }
@@ -1184,7 +1212,11 @@ class PriyaLiveVoiceManager(
                                     val uri = web?.uri.orEmpty()
                                     if (!label.isNullOrBlank() && label !in collectedSources) {
                                         collectedSources[label] = uri
+                                        usedNativeGrounding = true
                                     }
+                                }
+                                if (gMetadata?.webSearchQueries?.isNotEmpty() == true) {
+                                    usedNativeGrounding = true
                                 }
                             }
                         } catch (e: QuotaExceededException) {
@@ -1204,35 +1236,60 @@ class PriyaLiveVoiceManager(
 
                         var finalText = overall.toString().trim()
                         if (collectedSources.isNotEmpty() && finalText.isNotBlank()) {
+                            val badgePrefix = if (usedNativeGrounding) "Google Web Grounding" else "লাইভ ওয়েব সার্চ"
                             AppStateBus.appendConversation(
                                 MessageRole.TOOL,
-                                "Google লাইভ সার্চ: ${collectedSources.size}টি রিয়েল-টাইম সূত্র"
+                                "$badgePrefix: ${collectedSources.size}টি রিয়েল-টাইম সূত্র"
                             )
                             val sourceLine = collectedSources.keys.take(4).joinToString(" • ")
-                            finalText = "$finalText\n\n🌐 লাইভ সূত্র: $sourceLine"
+                            finalText = "$finalText\n\n🌐 Google Grounding সূত্র: $sourceLine"
                         }
                         return finalText
                     }
 
-                    try {
-                        withTimeout(PRIMARY_CHAT_TIMEOUT_MS) {
-                            streamGoogleSearch(primarySearchName, primarySearchLevel)
-                        }
-                    } catch (e: TimeoutCancellationException) {
-                        currentCoroutineContext().ensureActive()
-                        Log.w(TAG, "Primary Google Live Search timed out; failing over", e)
-                        withTimeout(FALLBACK_TIMEOUT_MS) {
-                            streamGoogleSearch(fallbackSearchName, fallbackSearchLevel)
-                        }
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        if (!isTransientAiFailure(e)) throw e
-                        Log.w(TAG, "Primary Google Live Search hit transient error; failing over", e)
-                        withTimeout(FALLBACK_TIMEOUT_MS) {
-                            streamGoogleSearch(fallbackSearchName, fallbackSearchLevel)
+                    suspend fun attemptSearchWithFallback(): String {
+                        return try {
+                            withTimeout(PRIMARY_CHAT_TIMEOUT_MS) {
+                                streamGoogleSearch(primarySearchName, primarySearchLevel)
+                            }
+                        } catch (e: Exception) {
+                            if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                            if (e !is TimeoutCancellationException && !isTransientAiFailure(e)) throw e
+                            currentCoroutineContext().ensureActive()
+                            Log.w(TAG, "Primary Live Search ($primarySearchName) failed/timed out; trying $fallbackSearchName", e)
+                            try {
+                                withTimeout(FALLBACK_TIMEOUT_MS) {
+                                    streamGoogleSearch(fallbackSearchName, fallbackSearchLevel)
+                                }
+                            } catch (e2: Exception) {
+                                if (e2 is CancellationException && e2 !is TimeoutCancellationException) throw e2
+                                if (e2 !is TimeoutCancellationException && !isTransientAiFailure(e2)) throw e2
+                                currentCoroutineContext().ensureActive()
+                                Log.w(TAG, "Secondary Live Search ($fallbackSearchName) failed; trying gemini-3.8-flash", e2)
+                                try {
+                                    withTimeout(20_000L) {
+                                        streamGoogleSearch("gemini-3.8-flash", ThinkingLevel.LOW)
+                                    }
+                                } catch (e3: Exception) {
+                                    val backupReport = getOrFetchWebReport()
+                                    if (backupReport != null && backupReport.hasResults) {
+                                        val directReport = backupReport.toHumanReadableBengaliReport(
+                                            "ℹ️ ফ্রি Gemini AI সার্ভার সাময়িকভাবে ব্যস্ত থাকায় সরাসরি লাইভ ইন্টারনেট সার্চ থেকে প্রাপ্ত সংবাদ ও সূত্র দেখানো হলো:"
+                                        )
+                                        AppStateBus.appendConversation(
+                                            MessageRole.TOOL,
+                                            "সরাসরি ওয়েব সার্চ: ${backupReport.sources.size}টি লাইভ সূত্র"
+                                        )
+                                        AppStateBus.upsertStreamingPriyaMessage(streamEntryId, directReport)
+                                        return directReport
+                                    }
+                                    throw e3
+                                }
+                            }
                         }
                     }
+
+                    attemptSearchWithFallback()
                 } else {
                     val primaryModel = when {
                         liveCameraBitmap != null && (chosenBuiltIn == BuiltInFreeAiModel.AUTO_SMART || chosenBuiltIn == BuiltInFreeAiModel.GEMINI_4_LIVE_WEB) ->
